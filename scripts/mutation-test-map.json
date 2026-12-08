@@ -1,0 +1,77 @@
+{
+  "lib/adaptations.js": [
+    "test/adaptations.test.mjs",
+    "test/constants.test.mjs"
+  ],
+  "lib/catalog.js": [
+    "test/catalog.test.mjs",
+    "test/constants.test.mjs"
+  ],
+  "lib/citations.js": [
+    "test/citations.test.mjs"
+  ],
+  "lib/diagnose.js": [
+    "test/diagnose.test.mjs",
+    "test/constants.test.mjs"
+  ],
+  "lib/index.js": [
+    "test/dsh-contract.test.mjs",
+    "test/plugin.test.mjs"
+  ],
+  "lib/markdown-links.js": [
+    "test/markdown-links.test.mjs"
+  ],
+  "lib/skill-file.js": [
+    "test/skill-file.test.mjs",
+    "test/constants.test.mjs"
+  ],
+  "lib/taxonomy.js": [
+    "test/taxonomy.test.mjs",
+    "test/constants.test.mjs"
+  ],
+  "scripts/check-adaptations.mjs": [
+    "test/check-run.test.mjs",
+    "test/check-scripts.test.mjs"
+  ],
+  "scripts/check-citations.mjs": [
+    "test/check-run.test.mjs",
+    "test/check-scripts.test.mjs"
+  ],
+  "scripts/check-coverage.mjs": [
+    "test/coverage-gate.test.mjs",
+    "test/scripts-constants.test.mjs"
+  ],
+  "scripts/check-rule-matrix.mjs": [
+    "test/rule-matrix.test.mjs",
+    "test/scripts-constants.test.mjs"
+  ],
+  "scripts/compat-report.mjs": [
+    "test/cli-scripts.test.mjs",
+    "test/scripts-constants.test.mjs"
+  ],
+  "scripts/diagnose.mjs": [
+    "test/cli-scripts.test.mjs"
+  ],
+  "scripts/mutate-operators.mjs": [
+    "test/mutation.test.mjs"
+  ],
+  "scripts/mutate.mjs": [
+    "test/mutation.test.mjs",
+    "test/scripts-constants.test.mjs"
+  ],
+  "scripts/sync-opengis-skills.mjs": [
+    "test/sync-units.test.mjs",
+    "test/scripts-constants.test.mjs"
+  ],
+  "scripts/validate-checks.mjs": [
+    "test/validate.test.mjs",
+    "test/scripts-constants.test.mjs"
+  ],
+  "scripts/validate-skills.mjs": [
+    "test/validate.test.mjs",
+    "test/scripts-constants.test.mjs"
+  ],
+  "scripts/check-core.mjs": [
+    "test/check-core.test.mjs"
+  ]
+}

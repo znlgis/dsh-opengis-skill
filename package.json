@@ -74,7 +74,11 @@
     "diagnose": "node scripts/diagnose.mjs",
     "compat:report": "node scripts/compat-report.mjs",
     "test": "node --test",
-    "check": "npm run validate && npm run check:adaptations && npm run check:citations && npm test",
+    "check:coverage": "node scripts/check-coverage.mjs",
+    "check:rules": "node scripts/check-rule-matrix.mjs",
+    "mutate": "node scripts/mutate.mjs --scope lib",
+    "mutate:quick": "node scripts/mutate.mjs --scope lib --max-mutants 40",
+    "check": "npm run validate && npm run check:adaptations && npm run check:citations && npm test && npm run check:rules && npm run check:coverage",
     "prepublishOnly": "npm run check"
   },
   "repository": {

@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -328,69 +328,162 @@ test("validate-skills rejects a stray file at the assets root", () => {
 const upstreamCheckout = process.env.OPENGIS_SKILLS_DIR === undefined
 	? resolve(root, "..", "opengis-skills")
 	: resolve(process.env.OPENGIS_SKILLS_DIR);
-const manifestCommit = JSON.parse(readFileSync(join(root, "upstream.json"), "utf8")).commit;
+const manifest = JSON.parse(readFileSync(join(root, "upstream.json"), "utf8"));
+const manifestCommit = manifest.commit;
 
 /**
- * Decide whether the adjacent checkout can back the pinned sync tests: it must
- * contain gis/, be a clean git checkout, and its HEAD must equal the recorded
- * upstream commit. A publisher's unrelated sibling checkout then skips the
- * tests instead of failing the release.
+ * Read the HEAD commit of a git working tree.
  *
- * @returns false when the tests can run, otherwise the skip reason.
+ * @param directory - the candidate checkout.
+ * @returns the 40-character commit id, or undefined when it is not a git root.
  */
-function upstreamSkipReason() {
+function gitHead(directory) {
 	try {
-		if (!existsSync(join(upstreamCheckout, "gis"))) return "no opengis-skills checkout";
-		const head = execFileSync("git", ["-C", upstreamCheckout, "rev-parse", "HEAD"], {
+		return execFileSync("git", ["-C", directory, "rev-parse", "HEAD"], {
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "ignore"]
 		}).trim();
-		if (head !== manifestCommit) return "adjacent checkout HEAD does not match upstream.json";
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Return the real opengis-skills checkout only when it can back the pinned
+ * assertions: it must contain gis/, be a clean git working tree, and have HEAD
+ * at the upstream.json commit. CI has no sibling checkout, so the tests fall
+ * back to the deterministic fixture instead of skipping.
+ *
+ * @returns the usable checkout path, or undefined.
+ */
+function matchingUpstreamCheckout() {
+	if (!existsSync(join(upstreamCheckout, "gis"))) return undefined;
+	if (gitHead(upstreamCheckout) !== manifestCommit) return undefined;
+	try {
 		const dirty = execFileSync("git", ["-C", upstreamCheckout, "status", "--porcelain"], {
 			encoding: "utf8",
 			stdio: ["ignore", "pipe", "ignore"]
 		}).trim();
-		if (dirty.length > 0) return "adjacent checkout has uncommitted changes";
-		return false;
+		return dirty.length === 0 ? upstreamCheckout : undefined;
 	} catch {
-		return "adjacent checkout is not a git working tree";
+		return undefined;
 	}
 }
 
-const upstreamSkip = upstreamSkipReason();
+let syncFixture;
 
-test(
-	"sync --check matches the adjacent opengis-skills checkout",
-	{ skip: upstreamSkip },
-	() => {
-		const result = runNode(join(root, "scripts", "sync-opengis-skills.mjs"), ["--check", "--from", upstreamCheckout], root);
-		assert.equal(result.status, 0, result.stdout + result.stderr);
+/**
+ * Build a deterministic opengis-skills-style git checkout from this repo's own
+ * vendored assets/: every skill in the upstream.json skill list is copied
+ * byte-for-byte under gis/, committed, and its HEAD is read back. Vendored
+ * bytes are already canonical, so sync --check verifies the snapshot clean
+ * against this pinned commit with no network and no adjacent clone.
+ *
+ * @returns the fixture checkout directory, its HEAD, and the sync --from path.
+ */
+function buildSyncFixture() {
+	if (syncFixture !== undefined) return syncFixture;
+	const directory = mkdtempSync(join(tmpdir(), "opengis-upstream-fixture-"));
+	const fixture = { directory, expectedCommit: undefined, from: directory };
+	syncFixture = fixture;
+	for (const name of manifest.skills) {
+		cpSync(join(root, "assets", name), join(directory, "gis", name), { recursive: true });
 	}
-);
+	execFileSync("git", ["init", "-q"], { cwd: directory });
+	execFileSync("git", ["add", "."], { cwd: directory });
+	execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture upstream"], { cwd: directory });
+	const head = gitHead(directory);
+	if (head === undefined) throw new Error("fixture checkout has no git HEAD");
+	fixture.expectedCommit = head;
+	return fixture;
+}
 
-test(
-	"sync --check detects a vendored file rewritten with CRLF",
-	{ skip: upstreamSkip },
-	() => {
-		const scratch = mkdtempSync(join(tmpdir(), "opengis-sync-check-"));
-		try {
-			copyRepository(scratch);
-			const asset = join(scratch, "assets", "gdal", "SKILL.md");
-			writeFileSync(asset, readFileSync(asset, "utf8").replaceAll("\n", "\r\n"));
-			const result = runNode(join(scratch, "scripts", "sync-opengis-skills.mjs"), ["--check", "--from", upstreamCheckout], scratch);
-			assert.notEqual(result.status, 0, "a vendored CRLF rewrite must fail sync --check");
-			assert.match(result.stdout + result.stderr, /differs from upstream/u);
-		} finally {
-			rmSync(scratch, { recursive: true, force: true });
-		}
+after(() => {
+	if (syncFixture !== undefined) rmSync(syncFixture.directory, { recursive: true, force: true });
+});
+
+/**
+ * Pick the source backing the pinned sync assertions: the real checkout when
+ * OPENGIS_SKILLS_DIR (or the adjacent sibling) matches upstream.json, else the
+ * deterministic fixture plus the --expected-commit provenance override.
+ *
+ * @returns the checkout, the extra sync arguments, and whether it is the real checkout.
+ */
+function pinnedSyncSource() {
+	const real = matchingUpstreamCheckout();
+	if (real !== undefined) return { args: [], from: real, real: true };
+	const fixture = buildSyncFixture();
+	return { args: ["--expected-commit", fixture.expectedCommit], from: fixture.from, real: false };
+}
+
+test("sync --check accepts a pinned fixture built from the vendored assets", () => {
+	const fixture = buildSyncFixture();
+	const result = runNode(
+		join(root, "scripts", "sync-opengis-skills.mjs"),
+		["--check", "--from", fixture.from, "--expected-commit", fixture.expectedCommit],
+		root
+	);
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+	assert.match(result.stdout, /assets\/ is in sync with/u);
+	assert.doesNotMatch(result.stdout + result.stderr, /warning: upstream git HEAD/u);
+});
+
+test("sync --check reads the expected commit from OPENGIS_SKILLS_EXPECTED_COMMIT", () => {
+	const fixture = buildSyncFixture();
+	const result = spawnSync(node, [join(root, "scripts", "sync-opengis-skills.mjs"), "--check", "--from", fixture.from], {
+		cwd: root,
+		encoding: "utf8",
+		env: { ...process.env, OPENGIS_SKILLS_EXPECTED_COMMIT: fixture.expectedCommit }
+	});
+	assert.equal(result.status, 0, result.stdout + result.stderr);
+	assert.match(result.stdout, /assets\/ is in sync with/u);
+});
+
+test("sync --check fails when the checkout HEAD differs from the expected commit", () => {
+	const fixture = buildSyncFixture();
+	const expected = manifest.commit === fixture.expectedCommit ? "0".repeat(40) : manifest.commit;
+	const result = runNode(
+		join(root, "scripts", "sync-opengis-skills.mjs"),
+		["--check", "--from", fixture.from, "--expected-commit", expected],
+		root
+	);
+	assert.equal(result.status, 1, result.stdout + result.stderr);
+	assert.match(result.stdout + result.stderr, /differs from the expected commit/u);
+});
+
+test("sync --check matches the opengis-skills snapshot", () => {
+	const source = pinnedSyncSource();
+	const result = runNode(
+		join(root, "scripts", "sync-opengis-skills.mjs"),
+		["--check", "--from", source.from, ...source.args],
+		root
+	);
+	const origin = source.real ? "real checkout " + source.from : "deterministic fixture (no matching OPENGIS_SKILLS_DIR)";
+	assert.equal(result.status, 0, origin + "\n" + result.stdout + result.stderr);
+	assert.match(result.stdout, /assets\/ is in sync with/u);
+});
+
+test("sync --check detects a vendored file rewritten with CRLF", () => {
+	const source = pinnedSyncSource();
+	const scratch = mkdtempSync(join(tmpdir(), "opengis-sync-check-"));
+	try {
+		copyRepository(scratch);
+		const asset = join(scratch, "assets", "gdal", "SKILL.md");
+		writeFileSync(asset, readFileSync(asset, "utf8").replaceAll("\n", "\r\n"));
+		const result = runNode(
+			join(scratch, "scripts", "sync-opengis-skills.mjs"),
+			["--check", "--from", source.from, ...source.args],
+			scratch
+		);
+		assert.notEqual(result.status, 0, "a vendored CRLF rewrite must fail sync --check");
+		assert.match(result.stdout + result.stderr, /differs from upstream/u);
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
 	}
-);
-
-const gitAvailable = spawnSync("git", ["--version"], { encoding: "utf8" }).status === 0;
+});
 
 test(
 	"sync write mode normalizes CRLF text, keeps binary bytes, and records provenance",
-	{ skip: gitAvailable ? false : "git is required to create the fixture checkout" },
 	() => {
 		const scratch = mkdtempSync(join(tmpdir(), "opengis-sync-write-"));
 		const upstream = mkdtempSync(join(tmpdir(), "opengis-upstream-"));
@@ -453,7 +546,6 @@ test("sync refuses a non-git source and upstream directories without SKILL.md", 
 
 test(
 	"sync never inherits the HEAD of an enclosing repository",
-	{ skip: gitAvailable ? false : "git is required to create the enclosing checkout" },
 	() => {
 		const scratch = mkdtempSync(join(tmpdir(), "opengis-sync-nested-"));
 		try {

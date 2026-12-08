@@ -52,7 +52,21 @@ const METRICS = Object.freeze(["line", "branch", "funcs"]);
  * @param text - combined stdout/stderr of the test run.
  * @returns {{ rows: Map<string, object>, aggregate: object|undefined }}.
  */
-export function parseCoverage(text) {
+/** Strip the ANSI SGR sequences a color-capable reporter may wrap the table in. */
+const ANSI = new RegExp(String.fromCharCode(27) + "\\[[0-9;]*m", "gu");
+
+/**
+ * Remove ANSI color sequences so the table parses in every terminal setting.
+ *
+ * @param text - raw output.
+ * @returns the text without SGR sequences.
+ */
+export function stripAnsi(text) {
+  return String(text).replace(ANSI, "");
+}
+
+export function parseCoverage(rawText) {
+  const text = stripAnsi(rawText);
   const rows = new Map();
   let aggregate;
   let section;
@@ -155,10 +169,11 @@ export function main(options = {}) {
   const cwd = options.cwd ?? root;
   const files = options.testFiles ?? [];
   const run = options.run ?? ((cwdDirectory) => defaultRun(cwdDirectory, [
+    // No --test-coverage-include globs: Node 22 on the CI matrix expands them
+    // differently and printed no table at all. Coverage is measured for the
+    // whole run and the parser keeps only the lib/ and scripts/ sections.
     "--test",
     "--experimental-test-coverage",
-    "--test-coverage-include=lib/**",
-    "--test-coverage-include=scripts/**",
     ...files
   ]));
   const write = options.writeFile ?? defaultWrite;

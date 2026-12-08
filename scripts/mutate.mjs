@@ -489,6 +489,24 @@ export function planMutants(entries, maxMutants, seed) {
 }
 
 /**
+ * Detect a failure of the test runner itself rather than a test failure.
+ *
+ * A detector file that cannot be found, or a run that reports no test outcome at
+ * all, did not prove the mutant survived or was killed: the engine must report
+ * it as an error instead of inflating the score with a fake kill.
+ *
+ * @param result - the spawnSync result of the detector run.
+ * @returns true when the child failed before running any test outcome.
+ */
+export function runnerFailure(result) {
+	const output = String(result.stdout ?? "") + String(result.stderr ?? "");
+	if (/Could not find/u.test(output)) return true;
+	if (/No test files were compared/u.test(output)) return true;
+	if (/ERR_MODULE_NOT_FOUND|ERR_UNKNOWN_FILE_EXTENSION/u.test(output)) return true;
+	return false;
+}
+
+/**
  * Run one mutant and classify the result.
  *
  * The file is written mutated, the mapped tests run, then the original bytes are
@@ -526,6 +544,7 @@ export function runOneMutant(context, file, mutant, testFiles) {
 		signal = result.signal;
 		if (result.error !== undefined) status = "error";
 		else if (result.signal !== null) status = "error";
+		else if (runnerFailure(result)) status = "error";
 		else status = result.status === 0 ? "survived" : "killed";
 	} catch (cause) {
 		status = "error";

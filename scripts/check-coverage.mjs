@@ -37,11 +37,31 @@ export const POLICY = Object.freeze({
 export const REPORT_START = "start of coverage report";
 export const REPORT_END = "end of coverage report";
 
-/** A "<file> | line | branch | funcs | uncovered" row, including "all files". */
-const ROW = /^\u2139\s+(.+?)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|/u;
+/**
+ * The table row prefix. Node 24 prints "\u2139 " and Node 22 prints "# ", so the
+ * parser accepts either; both are stripped before matching the row body.
+ */
+const PREFIX = /^(?:\u2139\s+|#\s+)/u;
 
-/** A section header row such as "\u2139 lib |  |  |  | ". */
-const SECTION = /^\u2139\s+(lib|scripts|test)\s+\.?\s*\|/u;
+/** A "<file> | line | branch | funcs | uncovered" row, including "all files". */
+const ROW = /^(.+?)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|/u;
+
+/**
+ * Detect a section header row such as "lib |  |  |  | ".
+ *
+ * The verbatim row is split on the column separators: a header has a bare
+ * section name in the first column and no numbers anywhere. A file row always
+ * carries "name.js" plus three percentages, so this cannot misclassify one.
+ *
+ * @param body - the row with the reporter prefix stripped.
+ * @returns the section name, or undefined when the row is not a header.
+ */
+function sectionOf(body) {
+  const columns = body.split("|");
+  const name = columns[0].trim();
+  if (name !== "lib" && name !== "scripts" && name !== "test") return undefined;
+  return columns.slice(1).some((column) => column.trim().length > 0) ? undefined : name;
+}
 
 /** Human labels for aggregate metrics. */
 const METRICS = Object.freeze(["line", "branch", "funcs"]);
@@ -78,12 +98,13 @@ export function parseCoverage(rawText) {
     }
     if (raw.includes(REPORT_END)) break;
     if (!inReport) continue;
-    const sectionMatch = SECTION.exec(raw);
-    if (sectionMatch !== null) {
-      section = sectionMatch[1];
+    const body = raw.replace(PREFIX, "").trimEnd();
+    const sectionName = sectionOf(body);
+    if (sectionName !== undefined) {
+      section = sectionName;
       continue;
     }
-    const row = ROW.exec(raw);
+    const row = ROW.exec(body);
     if (row === null) continue;
     const [, name, line, branch, funcs] = row;
     const entry = { line: Number(line), branch: Number(branch), funcs: Number(funcs) };

@@ -19,14 +19,17 @@
  * Zero dependencies; the only import is the package entry point.
  */
 
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { diagnose } from "../lib/index.js";
 
-const report = diagnose();
-const human = process.argv.slice(2).includes("--human");
-
-if (!human) {
-	console.log(JSON.stringify(report, null, 2));
-} else {
+/**
+ * Render the human summary.
+ *
+ * @param report - the diagnose() report.
+ * @returns the complete multi-line summary.
+ */
+export function renderHuman(report) {
 	const lines = [];
 	lines.push("OpenGIS 技能包诊断（" + report.provider + " " + report.packageVersion + "）");
 	lines.push("  技能总数：" + report.skills + "，当前配置可见：" + report.visible + "，目录估算：" + report.catalogTokens + " token");
@@ -37,7 +40,35 @@ if (!human) {
 	for (const entry of report.danglingRefs) lines.push("  悬空引用：" + entry.from + " → " + entry.ref);
 	for (const entry of report.hashMismatch) lines.push("  哈希不符：" + entry);
 	for (const entry of report.problems) lines.push("  内部问题：" + entry);
-	console.log(lines.join("\n"));
+	return lines.join("\n");
 }
 
-process.exitCode = report.healthy ? 0 : 1;
+/**
+ * Format the full CLI output for one report.
+ *
+ * @param report - the diagnose() report.
+ * @param human - true for the human summary, false for JSON.
+ * @returns the text to write to stdout.
+ */
+export function formatReport(report, human) {
+	return human ? renderHuman(report) : JSON.stringify(report, null, 2);
+}
+
+/**
+ * Run the diagnostic CLI.
+ *
+ * @param args - arguments after the script path.
+ * @param options - injectable diagnose and output sink for tests.
+ * @returns the exit code.
+ */
+export function cli(args, options = {}) {
+	const inspect = options.diagnose ?? diagnose;
+	const write = options.log ?? ((line) => console.log(line));
+	const report = inspect();
+	write(formatReport(report, args.includes("--human")));
+	return report.healthy ? 0 : 1;
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	process.exitCode = cli(process.argv.slice(2));
+}

@@ -4,13 +4,17 @@
  * refresh `upstream.json`, and regenerate the marked README sections.
  *
  * Usage:
- *   node scripts/sync-opengis-skills.mjs [--from <path>] [--check] [--help]
+ *   node scripts/sync-opengis-skills.mjs [--from <path>] [--check] [--expected-commit <sha>] [--help]
  *
  * Options:
  *   --from <path>  opengis-skills checkout holding `gis/` (default:
  *                  OPENGIS_SKILLS_DIR, else ../opengis-skills next to this repo)
  *   --check        compare the vendored snapshot with the checkout without
  *                  writing; exits 1 on any drift
+ *   --expected-commit <sha>
+ *                  check mode only: validate provenance against this commit
+ *                  instead of the upstream.json one (also accepted through
+ *                  OPENGIS_SKILLS_EXPECTED_COMMIT); a mismatch fails the check
  *   --help         print this help
  *
  * Write mode copies one `gis/<name>/` directory per skill, normalizes text
@@ -23,7 +27,10 @@
  * `--check` compares the full file set in both
  * directions (paths and canonical bytes), the generated README sections, and
  * the integrity manifest; syncedAt is ignored because a fresh sync would only
- * change that timestamp. Both modes reuse the runtime helpers in lib/ and need
+ * change that timestamp. Provenance normally means "the checkout HEAD equals
+ * the commit recorded in upstream.json"; --expected-commit replaces that
+ * expectation with an explicit commit so a pinned fixture checkout can be
+ * validated without rewriting the manifest. Both modes reuse the runtime helpers in lib/ and need
  * no third-party dependency. Every output line is prefixed with
  * "sync-opengis-skills: ".
  */
@@ -57,16 +64,38 @@ const COMMIT = /^[0-9a-f]{40}$/u;
 
 /** Repository root: this script lives in <root>/scripts/. */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const assetsRoot = join(root, "assets");
-const readmeFile = join(root, "README.md");
-const upstreamFile = join(root, "upstream.json");
+
+/**
+ * The three repository paths sync reads and writes.
+ *
+ * Threaded explicitly so a unit test can exercise write mode against a
+ * mkdtemp repository instead of the real working tree.
+ *
+ * @param base - the repository root.
+ * @returns the absolute paths sync uses.
+ */
+export function pathsFor(base) {
+	return {
+		root: base,
+		assetsRoot: join(base, "assets"),
+		readmeFile: join(base, "README.md"),
+		upstreamFile: join(base, "upstream.json")
+	};
+}
+
+/** The real repository paths. */
+const defaultPaths = pathsFor(root);
 
 /** The usage block printed by --help and on a CLI error. */
 const USAGE = [
-	"usage: node scripts/sync-opengis-skills.mjs [--from <path>] [--check] [--help]",
+	"usage: node scripts/sync-opengis-skills.mjs [--from <path>] [--check] [--expected-commit <sha>] [--help]",
 	"  --from <path>  opengis-skills git checkout that contains gis/",
 	"                 (default: OPENGIS_SKILLS_DIR, else ../opengis-skills)",
 	"  --check        verify assets/, README.md, and upstream.json without writing",
+	"  --expected-commit <sha>",
+	"                 verify provenance against this commit instead of the",
+	"                 upstream.json commit (also OPENGIS_SKILLS_EXPECTED_COMMIT;",
+	"                 --check only; a mismatch fails the check)",
 	"  --help         show this help"
 ];
 
@@ -91,8 +120,8 @@ function fail(message) {
  * @param argv - arguments after the script name.
  * @returns the parsed options, or an error message for a bad invocation.
  */
-function parseArguments(argv) {
-	const options = { check: false, from: undefined };
+export function parseArguments(argv) {
+	const options = { check: false, expectedCommit: undefined, from: undefined };
 	for (let index = 0; index < argv.length; index += 1) {
 		const argument = argv[index];
 		if (argument === "--check") {
@@ -112,7 +141,26 @@ function parseArguments(argv) {
 			options.from = value;
 			continue;
 		}
+		if (argument === "--expected-commit") {
+			const value = argv[index + 1];
+			if (value === undefined || value.startsWith("-")) return { error: "--expected-commit requires a commit value" };
+			options.expectedCommit = value;
+			index += 1;
+			continue;
+		}
+		if (argument.startsWith("--expected-commit=")) {
+			const value = argument.slice("--expected-commit=".length);
+			if (value.length === 0) return { error: "--expected-commit requires a commit value" };
+			options.expectedCommit = value;
+			continue;
+		}
 		return { error: 'unknown argument "' + argument + '"' };
+	}
+	if (options.expectedCommit !== undefined) {
+		if (!options.check) return { error: "--expected-commit is only valid with --check" };
+		if (!COMMIT.test(options.expectedCommit)) {
+			return { error: "--expected-commit must be a 40-character lowercase hexadecimal SHA-1" };
+		}
 	}
 	return { options };
 }
@@ -126,11 +174,30 @@ function parseArguments(argv) {
  * @param value - the --from value, when present.
  * @returns the absolute checkout path.
  */
-function resolveFrom(value) {
+export function resolveFrom(value) {
 	if (value !== undefined) return resolve(value);
 	const environment = process.env.OPENGIS_SKILLS_DIR;
 	if (environment !== undefined && environment.length > 0) return resolve(environment);
 	return resolve(root, "..", "opengis-skills");
+}
+
+/**
+ * Resolve the commit --check must find at the checkout HEAD: an explicit
+ * --expected-commit wins over OPENGIS_SKILLS_EXPECTED_COMMIT, and an explicit
+ * value must be a full SHA-1 so a truncated id can never silently match.
+ *
+ * @param value - the --expected-commit value, when present.
+ * @returns the expected commit, or undefined to use the upstream.json commit.
+ * @throws when an environment-provided expected commit is malformed.
+ */
+export function resolveExpectedCommit(value) {
+	const environment = process.env.OPENGIS_SKILLS_EXPECTED_COMMIT;
+	const expected = value ?? (environment !== undefined && environment.length > 0 ? environment : undefined);
+	if (expected === undefined) return undefined;
+	if (!COMMIT.test(expected)) {
+		fail("expected commit must be a 40-character lowercase hexadecimal SHA-1: " + JSON.stringify(expected));
+	}
+	return expected;
 }
 
 /**
@@ -142,7 +209,7 @@ function resolveFrom(value) {
  * @param from - the upstream checkout path.
  * @returns the 40-character commit id, or undefined when `from` is not a git checkout root.
  */
-function readGitCommit(from) {
+export function readGitCommit(from) {
 	try {
 		const checkout = realpathSync.native(from);
 		const topLevel = realpathSync.native(execFileSync("git", ["-C", checkout, "rev-parse", "--show-toplevel"], {
@@ -181,7 +248,7 @@ function pathKey(value) {
  * @param sourceRoot - the upstream gis/ directory.
  * @returns one problem line per skill directory missing SKILL.md.
  */
-function checkSourceDirectory(sourceRoot) {
+export function checkSourceDirectory(sourceRoot) {
 	const problems = [];
 	for (const entry of readdirSync(sourceRoot, { withFileTypes: true })) {
 		if (!entry.isDirectory()) continue;
@@ -198,7 +265,7 @@ function checkSourceDirectory(sourceRoot) {
  * @param relativePath - a path produced by listFiles(), always "/"-separated.
  * @returns the components consumed by join().
  */
-function pathParts(relativePath) {
+export function pathParts(relativePath) {
 	return relativePath.split("/");
 }
 
@@ -209,9 +276,9 @@ function pathParts(relativePath) {
  *
  * @returns the current README text.
  */
-function readReadme() {
-	if (!existsSync(readmeFile)) fail("README.md is missing; it must contain the skills:count and skills generated markers");
-	const markdown = readFileSync(readmeFile, "utf8");
+export function readReadme(paths) {
+	if (!existsSync(paths.readmeFile)) fail("README.md is missing; it must contain the skills:count and skills generated markers");
+	const markdown = readFileSync(paths.readmeFile, "utf8");
 	try {
 		readGeneratedSections(markdown);
 	} catch (cause) {
@@ -228,13 +295,13 @@ function readReadme() {
  * @param skillNames - the source skill names.
  * @returns the removed entry names, sorted.
  */
-function pruneAssets(skillNames) {
+export function pruneAssets(skillNames, paths) {
 	const pruned = [];
-	if (!existsSync(assetsRoot)) return pruned;
-	const resolvedAssetsRoot = resolve(assetsRoot);
-	for (const entry of readdirSync(assetsRoot, { withFileTypes: true })) {
+	if (!existsSync(paths.assetsRoot)) return pruned;
+	const resolvedAssetsRoot = resolve(paths.assetsRoot);
+	for (const entry of readdirSync(paths.assetsRoot, { withFileTypes: true })) {
 		if (entry.isDirectory() && skillNames.has(entry.name)) continue;
-		const target = resolve(assetsRoot, entry.name);
+		const target = resolve(paths.assetsRoot, entry.name);
 		if (!target.startsWith(resolvedAssetsRoot + sep)) fail("refusing to remove a path outside assets/: " + target);
 		rmSync(target, { recursive: true, force: true });
 		pruned.push(entry.name);
@@ -248,7 +315,7 @@ function pruneAssets(skillNames) {
  * @param sourceDirectory - the upstream skill directory.
  * @param targetDirectory - the asset directory to replace.
  */
-function copySkillDirectory(sourceDirectory, targetDirectory) {
+export function copySkillDirectory(sourceDirectory, targetDirectory) {
 	mkdirSync(targetDirectory, { recursive: true });
 	for (const relativePath of listFiles(sourceDirectory)) {
 		const components = pathParts(relativePath);
@@ -264,9 +331,9 @@ function copySkillDirectory(sourceDirectory, targetDirectory) {
  * @param skill - the source catalog entry.
  * @returns one problem line per missing, extra, or modified file.
  */
-function compareSkill(skill) {
+export function compareSkill(skill, paths) {
 	const label = "assets/" + skill.name;
-	const targetDirectory = join(assetsRoot, skill.name);
+	const targetDirectory = join(paths.assetsRoot, skill.name);
 	if (!existsSync(targetDirectory)) return [label + ": missing from assets/ (run npm run sync)"];
 	let sourceFiles;
 	let targetFiles;
@@ -305,9 +372,9 @@ function compareSkill(skill) {
  * @param skills - the source catalog.
  * @returns one problem line per damaged or outdated section.
  */
-function checkReadme(skills) {
-	if (!existsSync(readmeFile)) return ["README.md: missing; it must contain the skills:count and skills generated markers"];
-	const markdown = readFileSync(readmeFile, "utf8");
+export function checkReadme(skills, paths = defaultPaths) {
+	if (!existsSync(paths.readmeFile)) return ["README.md: missing; it must contain the skills:count and skills generated markers"];
+	const markdown = readFileSync(paths.readmeFile, "utf8");
 	let current;
 	try {
 		current = readGeneratedSections(markdown);
@@ -325,10 +392,10 @@ function checkReadme(skills) {
  *
  * @returns either { manifest } or { error }.
  */
-function readManifest() {
-	if (!existsSync(upstreamFile)) return { error: "upstream.json: missing; run npm run sync" };
+export function readManifest(paths) {
+	if (!existsSync(paths.upstreamFile)) return { error: "upstream.json: missing; run npm run sync" };
 	try {
-		return { manifest: JSON.parse(readFileSync(upstreamFile, "utf8")) };
+		return { manifest: JSON.parse(readFileSync(paths.upstreamFile, "utf8")) };
 	} catch (cause) {
 		return { error: "upstream.json: invalid JSON: " + cause.message };
 	}
@@ -340,14 +407,14 @@ function readManifest() {
  * @param files - the manifest files value.
  * @returns one problem line per missing, extra, or mismatched path.
  */
-function checkManifestFiles(files) {
+export function checkManifestFiles(files, paths = defaultPaths) {
 	if (files === null || typeof files !== "object" || Array.isArray(files)) {
 		return ["upstream.json: files map is missing; run npm run sync"];
 	}
-	if (!existsSync(assetsRoot)) return [];
+	if (!existsSync(paths.assetsRoot)) return [];
 	let actual;
 	try {
-		actual = hashFiles(assetsRoot);
+		actual = hashFiles(paths.assetsRoot);
 	} catch (cause) {
 		return ["assets/: " + cause.message];
 	}
@@ -369,7 +436,7 @@ function checkManifestFiles(files) {
  * @param skills - the source catalog.
  * @returns one problem line per schema or integrity error.
  */
-function checkManifest(manifestResult, skills) {
+export function checkManifest(manifestResult, skills, paths = defaultPaths) {
 	if (manifestResult.error !== undefined) return [manifestResult.error];
 	const manifest = manifestResult.manifest;
 	if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) return ["upstream.json: root value must be a JSON object"];
@@ -386,7 +453,7 @@ function checkManifest(manifestResult, skills) {
 	if (!Array.isArray(manifest.skills) || manifest.skills.length !== expectedNames.length || manifest.skills.some((name, index) => name !== expectedNames[index])) {
 		problems.push("upstream.json: skills do not match the source catalog; run npm run sync");
 	}
-	problems.push(...checkManifestFiles(manifest.files));
+	problems.push(...checkManifestFiles(manifest.files, paths));
 	return problems;
 }
 
@@ -397,22 +464,22 @@ function checkManifest(manifestResult, skills) {
  * @param skills - the source catalog, sorted by skill name.
  * @returns the process exit code.
  */
-function runSync(from, skills) {
-	const markdown = readReadme();
+export function runSync(from, skills, paths = defaultPaths) {
+	const markdown = readReadme(paths);
 	const commit = readGitCommit(from);
 	if (commit === undefined) {
 		fail("not a git checkout root: " + from + "; sync records the upstream commit, so --from must name the opengis-skills git clone");
 	}
-	mkdirSync(assetsRoot, { recursive: true });
+	mkdirSync(paths.assetsRoot, { recursive: true });
 	const skillNames = new Set(skills.map((skill) => skill.name));
-	const pruned = pruneAssets(skillNames);
+	const pruned = pruneAssets(skillNames, paths);
 	for (const skill of skills) {
-		const targetDirectory = resolve(assetsRoot, skill.name);
-		if (!targetDirectory.startsWith(resolve(assetsRoot) + sep)) fail("refusing to write outside assets/: " + targetDirectory);
+		const targetDirectory = resolve(paths.assetsRoot, skill.name);
+		if (!targetDirectory.startsWith(resolve(paths.assetsRoot) + sep)) fail("refusing to write outside assets/: " + targetDirectory);
 		rmSync(targetDirectory, { recursive: true, force: true });
 		copySkillDirectory(skill.directory, targetDirectory);
 	}
-	const files = hashFiles(assetsRoot);
+	const files = hashFiles(paths.assetsRoot);
 	const manifest = {
 		schemaVersion: 1,
 		repository: REPOSITORY,
@@ -423,8 +490,8 @@ function runSync(from, skills) {
 		skills: skills.map((skill) => skill.name),
 		files
 	};
-	writeFileSync(upstreamFile, JSON.stringify(manifest, null, 2) + "\n");
-	writeFileSync(readmeFile, replaceGeneratedSections(markdown, skills));
+	writeFileSync(paths.upstreamFile, JSON.stringify(manifest, null, 2) + "\n");
+	writeFileSync(paths.readmeFile, replaceGeneratedSections(markdown, skills));
 	const suffix = " @ " + commit.slice(0, 7);
 	console.log(PREFIX + "synced " + skills.length + " skills from " + from + suffix);
 	console.log(PREFIX + "  files: " + Object.keys(files).length);
@@ -435,19 +502,26 @@ function runSync(from, skills) {
 /**
  * Check mode: compare assets/, README.md, and upstream.json with the checkout.
  *
+ * Provenance follows upstream.json by default. An explicit expected commit
+ * (--expected-commit or OPENGIS_SKILLS_EXPECTED_COMMIT) overrides it, and an
+ * unverifiable or differing HEAD then becomes a problem instead of a warning,
+ * so a pinned fixture checkout can fail the check without rewriting the
+ * manifest.
+ *
  * @param from - the upstream checkout path.
  * @param skills - the source catalog, sorted by skill name.
+ * @param expectedCommit - the commit HEAD must match, when explicitly pinned.
  * @returns the process exit code.
  */
-function runCheck(from, skills) {
+export function runCheck(from, skills, expectedCommit, paths = defaultPaths) {
 	const problems = [];
 	const sourceNames = new Set(skills.map((skill) => skill.name));
-	if (!existsSync(assetsRoot)) {
+	if (!existsSync(paths.assetsRoot)) {
 		problems.push("assets/: missing; run npm run sync");
 	} else {
 		let assetEntries = [];
 		try {
-			assetEntries = readdirSync(assetsRoot, { withFileTypes: true });
+			assetEntries = readdirSync(paths.assetsRoot, { withFileTypes: true });
 		} catch (cause) {
 			problems.push("assets/: " + cause.message);
 		}
@@ -458,20 +532,29 @@ function runCheck(from, skills) {
 				problems.push("assets/" + entry.name + ": unexpected file at the assets root; run npm run sync");
 			}
 		}
-		for (const skill of skills) problems.push(...compareSkill(skill));
+		for (const skill of skills) problems.push(...compareSkill(skill, paths));
 	}
-	problems.push(...checkReadme(skills));
-	const manifestResult = readManifest();
-	problems.push(...checkManifest(manifestResult, skills));
+	problems.push(...checkReadme(skills, paths));
+	const manifestResult = readManifest(paths);
+	problems.push(...checkManifest(manifestResult, skills, paths));
 	const recordedCommit = manifestResult.manifest !== null && typeof manifestResult.manifest === "object" && typeof manifestResult.manifest.commit === "string"
 		? manifestResult.manifest.commit
 		: undefined;
-	if (recordedCommit !== undefined) {
+	const pinnedCommit = expectedCommit ?? recordedCommit;
+	if (pinnedCommit !== undefined) {
 		const head = readGitCommit(from);
 		if (head === undefined) {
-			console.warn(PREFIX + "warning: cannot verify the upstream commit; " + from + " is not a git checkout root");
-		} else if (head !== recordedCommit) {
-			console.warn(PREFIX + "warning: upstream git HEAD " + head + " differs from the upstream.json commit " + recordedCommit);
+			if (expectedCommit === undefined) {
+				console.warn(PREFIX + "warning: cannot verify the upstream commit; " + from + " is not a git checkout root");
+			} else {
+				problems.push("cannot verify the expected commit " + expectedCommit + ": " + from + " is not a git checkout root");
+			}
+		} else if (head !== pinnedCommit) {
+			if (expectedCommit === undefined) {
+				console.warn(PREFIX + "warning: upstream git HEAD " + head + " differs from the upstream.json commit " + recordedCommit);
+			} else {
+				problems.push("upstream git HEAD " + head + " differs from the expected commit " + expectedCommit);
+			}
 		}
 	}
 	if (problems.length > 0) {
@@ -489,7 +572,7 @@ function runCheck(from, skills) {
  * @param argv - arguments after the script name.
  * @returns the process exit code.
  */
-function run(argv) {
+export function run(argv, paths = defaultPaths) {
 	if (argv.includes("--help")) {
 		printUsage();
 		return 0;
@@ -513,12 +596,21 @@ function run(argv) {
 		return 1;
 	}
 	const skills = readSkillCatalog(sourceRoot);
-	return parsed.options.check ? runCheck(from, skills) : runSync(from, skills);
+	return parsed.options.check
+		? runCheck(from, skills, resolveExpectedCommit(parsed.options.expectedCommit), paths)
+		: runSync(from, skills, paths);
 }
 
-try {
-	process.exitCode = run(process.argv.slice(2));
-} catch (cause) {
-	console.error(PREFIX + (cause instanceof Error ? cause.message : String(cause)));
-	process.exitCode = 1;
+/**
+ * Run only when executed as a script. Importing this module (unit tests do)
+ * must never touch the working tree: run() in write mode mutates assets/,
+ * upstream.json and README.md.
+ */
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+	try {
+		process.exitCode = run(process.argv.slice(2));
+	} catch (cause) {
+		console.error(PREFIX + (cause instanceof Error ? cause.message : String(cause)));
+		process.exitCode = 1;
+	}
 }

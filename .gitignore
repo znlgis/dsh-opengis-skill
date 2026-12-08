@@ -2,6 +2,7 @@ node_modules/
 .tmp/
 .scratch/
 coverage/
+reports/
 
 # CI checkout of the pinned opengis-skills repository (.github/workflows/ci.yml)
 /upstream/

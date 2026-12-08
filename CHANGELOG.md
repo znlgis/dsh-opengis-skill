@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+### Added — 验证门禁：覆盖率、规则矩阵与变异测试
+
+- **`npm run check:coverage`**（`scripts/check-coverage.mjs`）：在整轮测试上跑 Node 覆盖率，按文件执行下限（`lib/*.js` 分支/行/函数 ≥90%，`scripts/*.mjs` ≥85%），聚合按 Node 的 `all files` 加权口径执行 ≥95/88/95，让大文件无法藏在许多小文件后面；兼容 Node 22 的 `# ` 与 Node 24 的 `ℹ ` 两种表格前缀，先剥离 ANSI 再解析，并写出 `reports/coverage.json`。
+- **`npm run check:rules`**（`scripts/check-rule-matrix.mjs`）：`scripts/validate-checks.mjs` 导出 `RULES`（129 条，每条对应一个 `error()`/`warn()` 调用点），负例测试用 `// rule: <id>` 注解声明归属；门禁双向核对——规则缺负例、注解引用不存在的规则都失败，矩阵写入 `reports/rule-matrix.json`。
+- **`npm run mutate`**（`scripts/mutate.mjs` + `scripts/mutate-operators.mjs`）：零依赖变异引擎，14 个算子、固定种子、`mkdtemp` 沙盒、每个变异体做 SHA-256 字节还原校验；对 lib 生成 2200、scripts 生成 5976 个变异体，按 `scripts/mutation-test-map.json` 映射到最快的检测测试，报告逐文件 killed/survived/score 与 `partial` 标记。ad-hoc 实测：lib 采样 100/100 killed = 100%，scripts 采样 113/120 = 94.17%。
+- **`test/properties.test.mjs`**：固定种子的属性/模糊测试，含 10,000 条 SKILL.md 前置字段生成输入（不变量：抛带路径的 `Error`，或返回合规 `{name, description, body}`），以及选择代数、引用幂等、README 生成段往返、链接解析不变量。
+
+### Changed — 可测性重构（CLI 输出逐字节不变）
+
+- **`scripts/validate-skills.mjs`** 从 1013 行整体执行改为 66 行 CLI，校验逻辑移入 `scripts/validate-checks.mjs`（1,220 行纯函数，io 与 lib 读取器可注入）；重构前后仓库上的 stdout/stderr golden diff 为空，退出码一致。
+- **`scripts/sync-opengis-skills.mjs`**：路径改为可注入（`pathsFor(root)`），并加 import 守卫——导入模块不再触发真实同步；`--check` 新增 `--expected-commit <sha>` / `OPENGIS_SKILLS_EXPECTED_COMMIT` seam，默认行为不变。
+- **`scripts/compat-report.mjs`、`scripts/diagnose.mjs`、`scripts/check-adaptations.mjs`、`scripts/check-citations.mjs`**：判定逻辑抽出为可导出函数（新增 `scripts/check-core.mjs`），CLI 只负责文件系统边界与控制台/退出码契约。
+- **`lib/diagnose.js`**：新增 test-only 注入缝（`readdir`、`probeHostVersion`、`citationProblems`），默认值与生产行为逐字节一致。
+
+### Fixed — 测试不再依赖本机相邻 checkout
+
+- `test/scripts.test.mjs` 的两个 sync 测试原先在缺少 `../opengis-skills` 或提交不匹配时直接 skip，现在用已 vendored 的字节在 `mkdtemp` 仓库里物化一个确定性 checkout 并提交，经 `--expected-commit` 校验 provenance；本机存在真实 checkout 时仍跑真实路径。`npm test` 的 skip 数从 2 降到 0。
+- 变异引擎不再把「检测器无法运行」记为 kill：Linux 上 `node --test` 找不到测试文件时退出 1，曾产生假击杀并虚高分数；现在识别 `Could not find`/模块加载错误为 engine error 且不计入分数。
+
+### CI
+
+- 三 OS（ubuntu 22、ubuntu 24、windows 24）的 test job 在 `npm test` 之后加跑 `npm run check:coverage`，覆盖率回退即红。
+- 新增独立 `mutation` job（120 变异体、900s 预算）并上传 `reports/mutation.json` 作为证据；预算截断时报告标 `partial`，不虚报分数。
+- `npm run check` 现为 validate → check:adaptations → check:citations → test → check:rules → check:coverage，实测约 45–56 秒。
 ## [0.5.2] - 2026-11-24
 
 ### Added — 可诊断性与兼容性证据

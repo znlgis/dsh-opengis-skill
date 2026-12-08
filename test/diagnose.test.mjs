@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { degradationsOf } from "../lib/adaptations.js";
+import { degradationsOf, inspectAdaptationSync } from "../lib/adaptations.js";
 import { hashFiles, readSkillCatalog } from "../lib/catalog.js";
 import { diagnose, probeHostVersion } from "../lib/diagnose.js";
 import { createProvider, diagnose as exportedDiagnose, name } from "../lib/index.js";
@@ -230,4 +230,332 @@ test("diagnose() covers the whole catalog, not just the visible slice", () => {
 	} finally {
 		rmSync(fixture.directory, { recursive: true, force: true });
 	}
+});
+
+
+/** Create one scratch directory plus its cleanup. */
+function scratch(t) {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-diagnose-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	return directory;
+}
+
+/**
+ * Write a minimal Electron ASAR archive that readAsarJson can open.
+ *
+ * Byte layout: 16 header bytes, then the JSON index, then the payload. The
+ * "payload size" field stores index length + 8 so member offsets (relative to
+ * the payload) resolve to "index end + offset".
+ */
+function writeAsar(file, index, payload = "") {
+	const json = Buffer.isBuffer(index) ? index : Buffer.from(JSON.stringify(index), "utf8");
+	const body = Buffer.from(payload, "utf8");
+	const header = Buffer.alloc(16);
+	header.writeUInt32LE(4, 0);
+	header.writeUInt32LE(json.length + 8, 4);
+	header.writeUInt32LE(4, 8);
+	header.writeUInt32LE(json.length, 12);
+	writeFileSync(file, Buffer.concat([header, json, body]));
+}
+
+/** Build ".../Programs/DeepSeek Harness/resources" under one scratch home. */
+function harnessResources(home) {
+	const resources = join(home, "Programs", "DeepSeek Harness", "resources");
+	mkdirSync(resources, { recursive: true });
+	return resources;
+}
+
+test("the host probe falls through every documented install layout", (t) => {
+	const home = scratch(t);
+	const resources = harnessResources(home);
+	const environment = {};
+	const platform = "win32";
+	const probe = () => probeHostVersion({ environment, platform, localAppData: home });
+	// 1. Extracted app.asar.unpacked copy wins over the archive.
+	mkdirSync(join(resources, "app.asar.unpacked", "dsh"), { recursive: true });
+	writeFileSync(join(resources, "app.asar.unpacked", "dsh", "package.json"), JSON.stringify({ version: "9.8.7" }));
+	assert.equal(probe(), "9.8.7");
+	// 2. An unpacked copy with a non-semver version is skipped.
+	writeFileSync(join(resources, "app.asar.unpacked", "dsh", "package.json"), JSON.stringify({ version: "not-a-version" }));
+	const archive = join(resources, "app.asar");
+	const firstPayload = '{"version":"1.2.3"}';
+	writeAsar(archive, { files: { dsh: { files: { "package.json": { offset: "0", size: String(firstPayload.length) } } } } }, firstPayload);
+	assert.equal(probe(), "1.2.3", "the archive is the second candidate");
+	// 3. The archive root package.json is the archive's last candidate.
+	const invalidPayload = '{"version":"x"}';
+	const secondPayload = '{"version":"2.3.4"}';
+	writeAsar(
+		archive,
+		{
+			files: {
+				dsh: { files: { "package.json": { offset: "0", size: String(invalidPayload.length) } } },
+				"package.json": { offset: String(invalidPayload.length), size: String(secondPayload.length) }
+			}
+		},
+		invalidPayload + secondPayload
+	);
+	assert.equal(probe(), "2.3.4", "the archive root package.json is the last archive member tried");
+	// 4. Structural archive surprises are skipped, then a plain app/package.json is used.
+	writeAsar(archive, { files: { dsh: { files: { "package.json": { offset: "0", size: "0", unpacked: true } } } } });
+	assert.equal(probe(), null, "an unpacked archive member cannot be read in place");
+	mkdirSync(join(resources, "app"), { recursive: true });
+	writeFileSync(join(resources, "app", "package.json"), JSON.stringify({ version: "3.4.5" }));
+	assert.equal(probe(), "3.4.5", "an unpacked app/package.json is the last layout");
+	// 5. An unparsable archive index and a missing plain layout report null.
+	writeAsar(archive, Buffer.from("not json", "utf8"));
+	rmSync(join(resources, "app"), { recursive: true, force: true });
+	assert.equal(probe(), null);
+	// 6. A present but malformed plain package.json is also a miss.
+	rmSync(archive, { force: true });
+	mkdirSync(join(resources, "app"), { recursive: true });
+	writeFileSync(join(resources, "app", "package.json"), "{");
+	assert.equal(probe(), null);
+	// 7. A valid version after a skipped one still resolves.
+	writeFileSync(join(resources, "app", "package.json"), JSON.stringify({ version: "4.5.6" }));
+	assert.equal(probe(), "4.5.6");
+});
+
+test("the host probe rejects structurally invalid archive members", (t) => {
+	const home = scratch(t);
+	const resources = harnessResources(home);
+	const archive = join(resources, "app.asar");
+	const base = { environment: {}, platform: "win32", localAppData: home };
+	const probe = () => probeHostVersion(base);
+	const cases = [
+		{ files: {} },
+		{ files: { dsh: { files: {} } } },
+		{ files: { dsh: { files: { "package.json": { offset: "oops", size: "10" } } } } },
+		{ files: { dsh: { files: { "package.json": { offset: "0", size: "-1" } } } } },
+		{ files: { dsh: { files: { "package.json": { offset: "0", size: "10" } } } } }
+	];
+	for (const index of cases) {
+		writeAsar(archive, index);
+		assert.equal(probe(), null, "an unusable archive member must be skipped");
+	}
+});
+
+test("the host probe reads environment overrides and tolerates malformed values", (t) => {
+	const home = scratch(t);
+	// DSH_INSTALL_DIR points inside the archive; the resources prefix is sliced off.
+	const installResources = harnessResources(home);
+	mkdirSync(join(installResources, "app.asar.unpacked", "dsh"), { recursive: true });
+	writeFileSync(join(installResources, "app.asar.unpacked", "dsh", "package.json"), JSON.stringify({ version: "5.6.7" }));
+	const install = join(installResources, "app.asar", "dsh", "node_modules", "@deepseek-ai", "dsh");
+	assert.equal(probeHostVersion({ environment: { DSH_INSTALL_DIR: install }, platform: "freebsd" }), "5.6.7");
+	// A path without a "resources" segment contributes no candidate.
+	assert.equal(probeHostVersion({ environment: { DSH_INSTALL_DIR: "/no-marker" }, platform: "win32" }), null);
+	// DSH_NODE_EXECUTABLE contributes "<dirname>/resources".
+	const nodeHome = scratch(t);
+	const nodeDirectory = join(nodeHome, "node");
+	mkdirSync(join(nodeDirectory, "resources", "app"), { recursive: true });
+	writeFileSync(join(nodeDirectory, "resources", "app", "package.json"), JSON.stringify({ version: "6.7.8" }));
+	assert.equal(probeHostVersion({ environment: { DSH_NODE_EXECUTABLE: join(nodeDirectory, "node.exe") }, platform: "freebsd" }), "6.7.8");
+	// Both overrides can name the same resources directory without a duplicate probe.
+	assert.equal(
+		probeHostVersion({
+			environment: { DSH_INSTALL_DIR: join(nodeDirectory, "resources", "app.asar", "dsh"), DSH_NODE_EXECUTABLE: join(nodeDirectory, "node.exe") },
+			platform: "freebsd"
+		}),
+		"6.7.8"
+	);
+	// win32 falls back to %LOCALAPPDATA%.
+	const localHome = scratch(t);
+	const localResources = harnessResources(localHome);
+	mkdirSync(join(localResources, "app.asar.unpacked", "dsh"), { recursive: true });
+	writeFileSync(join(localResources, "app.asar.unpacked", "dsh", "package.json"), JSON.stringify({ version: "7.8.9" }));
+	assert.equal(probeHostVersion({ environment: { LOCALAPPDATA: localHome }, platform: "win32" }), "7.8.9");
+	// win32 without either base and invalid environment values give up cleanly.
+	assert.equal(probeHostVersion({ environment: {}, platform: "win32" }), null);
+	assert.equal(probeHostVersion({ environment: { DSH_VERSION: "not-a-version", DSH_HOST_VERSION: 42, DSH_INSTALL_DIR: 5, DSH_NODE_EXECUTABLE: 5 }, platform: "win32" }), null);
+	// The other platform candidates are probed and simply miss here.
+	for (const platform of ["darwin", "linux", "freebsd"]) {
+		const detected = probeHostVersion({ environment: {}, platform });
+		assert.ok(detected === null || /^\d+\.\d+\.\d+/u.test(detected), platform + " must return a version or null");
+	}
+	// A throwing environment accessor is a miss, never a crash.
+	assert.equal(
+		probeHostVersion({
+			environment: {
+				get DSH_VERSION() {
+					throw new Error("environment exploded");
+				}
+			},
+			platform: "freebsd"
+		}),
+		null
+	);
+});
+
+test("diagnose forwards the host-probe environment and reports the hint", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const home = scratch(t);
+	const resources = harnessResources(home);
+	mkdirSync(join(resources, "app.asar.unpacked", "dsh"), { recursive: true });
+	writeFileSync(join(resources, "app.asar.unpacked", "dsh", "package.json"), JSON.stringify({ version: "8.7.6" }));
+	const report = diagnoseFixture(fixture, { environment: {}, platform: "win32", localAppData: home });
+	assert.equal(report.hostVersionHint, "8.7.6");
+	assert.deepEqual(report.problems, []);
+});
+
+test("a failing host probe is a problem, not a crash", () => {
+	const report = diagnose({
+		probeHostVersion: () => {
+			throw new Error("probe exploded");
+		}
+	});
+	assert.equal(report.hostVersionHint, null);
+	assert.ok(report.problems.includes("host version probe: probe exploded"));
+	assert.equal(report.healthy, true, "problems never change the contract healthy flag");
+});
+
+test("a failing asset scan is a problem, not a crash", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const report = diagnoseFixture(fixture, {
+		readdir: () => {
+			const cause = new Error("denied");
+			cause.code = "EACCES";
+			throw cause;
+		}
+	});
+	assert.equal(report.skills, 0);
+	assert.equal(report.visible, 0);
+	assert.ok(report.problems.includes("assets/: EACCES"));
+	assert.deepEqual(report.missing, ["gdal", "jts"]);
+	assert.equal(report.healthy, false);
+});
+
+test("a failing citation scan is a problem, not a crash", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const report = diagnoseFixture(fixture, {
+		citationProblems: () => {
+			throw new Error("scan exploded");
+		}
+	});
+	assert.deepEqual(report.danglingRefs, []);
+	assert.ok(report.problems.includes("citations: scan exploded"));
+	assert.equal(report.healthy, true);
+});
+
+test("scanCatalog reports stray files, empty skill directories, and malformed skills", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	writeFileSync(join(fixture.assets, "README.md"), "# stray file\n");
+	let report = diagnoseFixture(fixture);
+	assert.equal(report.skills, FIXTURE_SKILLS.length);
+	assert.ok(report.problems.includes("assets/README.md: unexpected file at the assets root"));
+	assert.ok(report.hashMismatch.includes("assets/README.md (unlisted)"));
+	rmSync(join(fixture.assets, "README.md"));
+	mkdirSync(join(fixture.assets, "empty-skill"));
+	report = diagnoseFixture(fixture);
+	assert.ok(report.problems.includes("assets/empty-skill: SKILL.md is missing"));
+	assert.equal(report.skills, FIXTURE_SKILLS.length, "an empty directory is reported, not listed");
+	rmSync(join(fixture.assets, "empty-skill"), { recursive: true, force: true });
+	writeFileSync(join(fixture.assets, "jts", "SKILL.md"), "# no frontmatter\n");
+	report = diagnoseFixture(fixture);
+	assert.ok(report.problems.some((problem) => /^assets\/jts: .*missing YAML frontmatter/u.test(problem)));
+	assert.equal(report.skills, 1, "the healthy skill must still appear");
+	assert.equal(report.visible, 1);
+});
+
+test("hash failures and a broken files map are reported through hashMismatch", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const missingRoot = diagnose({
+		assetRoot: join(fixture.directory, "gone-assets"),
+		adaptationRoot: fixture.adaptations,
+		manifestFile: fixture.manifestFile,
+		packageFile: join(fixture.directory, "package.json")
+	});
+	assert.deepEqual(missingRoot.hashMismatch, ["<io-error>: ENOENT"]);
+	assert.ok(missingRoot.problems.includes("assets/: ENOENT"));
+	assert.equal(missingRoot.skills, 0);
+	for (const files of [[], null, 42]) {
+		writeFileSync(fixture.manifestFile, JSON.stringify({ files }));
+		const report = diagnoseFixture(fixture);
+		assert.deepEqual(report.hashMismatch, ["<io-error>: upstream.json: files map is missing"]);
+		assert.ok(report.problems.includes("upstream.json: files map is missing"));
+	}
+	writeFileSync(fixture.manifestFile, "null");
+	assert.deepEqual(diagnoseFixture(fixture).hashMismatch, ["<io-error>: upstream.json: files map is missing"]);
+});
+
+test("missing and unlisted asset files are labelled in hashMismatch", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	writeFileSync(join(fixture.assets, "jts", "extra.md"), "unlisted\n");
+	rmSync(join(fixture.assets, "gdal"), { recursive: true, force: true });
+	const report = diagnoseFixture(fixture);
+	assert.ok(report.hashMismatch.includes("assets/gdal/SKILL.md (missing)"));
+	assert.ok(report.hashMismatch.includes("assets/jts/extra.md (unlisted)"));
+	assert.deepEqual(report.missing, ["gdal"]);
+	assert.equal(report.healthy, false);
+});
+
+test("an invalid package.json falls back to 0.0.0 and names the file", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const packageFile = join(fixture.directory, "package.json");
+	writeFileSync(packageFile, JSON.stringify({ version: "not-semver" }));
+	let report = diagnoseFixture(fixture);
+	assert.equal(report.packageVersion, "0.0.0");
+	assert.deepEqual(report.problems, []);
+	writeFileSync(packageFile, "{");
+	report = diagnoseFixture(fixture);
+	assert.equal(report.packageVersion, "0.0.0");
+	assert.ok(report.problems.some((problem) => problem.startsWith(packageFile + ": ")), "the malformed package.json must be named");
+});
+
+test("duplicate dangling references collapse and non-catalog degradations stay hidden", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const file = join(fixture.adaptations, "gdal.md");
+	writeFileSync(file, readFileSync(file, "utf8") + "\n加载 `ghost` 与 `ghost` 都要先确认。\n");
+	inspectAdaptationSync(fixture.adaptations, "ghost");
+	const report = diagnoseFixture(fixture);
+	assert.deepEqual(
+		report.danglingRefs.filter((entry) => entry.ref === "ghost"),
+		[{ from: "adaptations/gdal.md", ref: "ghost" }],
+		"the two identical ghost pointers collapse into one entry"
+	);
+	assert.deepEqual(report.degraded, [], "a degradation outside the catalog must not be reported");
+	assert.equal(report.healthy, false, "a dangling reference still fails the contract health");
+});
+
+test("the catalog is sorted even when the directory scan returns a reversed order", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const report = diagnoseFixture(fixture, {
+		readdir: (root, options) => [...readdirSync(root, options)].reverse()
+	});
+	assert.equal(report.skills, FIXTURE_SKILLS.length);
+	assert.deepEqual(report.missing, []);
+	assert.equal(report.visible, FIXTURE_SKILLS.length);
+});
+
+test("a manifest whose skills field is not an array still reports no missing skills", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	writeFileSync(fixture.manifestFile, JSON.stringify({ files: hashFiles(fixture.assets), skills: [null, 42, "gdal", "ghost"] }));
+	const report = diagnoseFixture(fixture);
+	assert.deepEqual(report.missing, ["ghost"], "only string names not in the catalog are missing");
+	writeFileSync(fixture.manifestFile, JSON.stringify({ files: hashFiles(fixture.assets), skills: "not-an-array" }));
+	assert.deepEqual(diagnoseFixture(fixture).missing, []);
+});
+
+
+test("diagnose tolerates a rejection value without a code (optional-chain guard)", () => {
+  const report = diagnose({
+    assetRoot: "/nowhere/assets",
+    adaptationRoot: "/nowhere/adaptations",
+    manifestFile: "/nowhere/upstream.json",
+    packageFile: "/nowhere/package.json",
+    probeHostVersion: () => {
+      throw null;
+    }
+  });
+  assert.ok(Array.isArray(report.problems));
+  assert.equal(report.problems.some((message) => message.includes("host version probe: null")), true);
 });

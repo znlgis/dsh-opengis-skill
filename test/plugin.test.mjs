@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { listAdaptations, COMMON_HEADING, SKILL_HEADING } from "../lib/adaptations.js";
 import { hashFiles, listFiles } from "../lib/catalog.js";
-import { apply, inject, name } from "../lib/index.js";
+import { apply, createProvider, inject, name } from "../lib/index.js";
 import { findMarkdownLinkProblems } from "../lib/markdown-links.js";
 import { isSkillName, parseSkillFile } from "../lib/skill-file.js";
 
@@ -204,3 +205,100 @@ test("assets match the recorded upstream manifest and its SHA-256 digests", () =
 		assert.equal(expected[relativePath], actual[relativePath], relativePath + " digest must match upstream.json");
 	}
 });
+
+
+/** Build a scratch package tree with one minimal skill and the shared guidance. */
+function createScratchProvider(t) {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-provider-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const assets = join(directory, "assets");
+	const adaptations = join(directory, "adaptations");
+	mkdirSync(join(assets, "alpha"), { recursive: true });
+	mkdirSync(adaptations, { recursive: true });
+	writeFileSync(
+		join(assets, "alpha", "SKILL.md"),
+		'---\nname: alpha\ndescription: "Use when testing the alpha fixture."\n---\n\n# Alpha\n'
+	);
+	copyFileSync(join(root, "adaptations", "common.md"), join(adaptations, "common.md"));
+	return { directory, assets, adaptations };
+}
+
+test("createProvider names the broken asset root in the failure", (t) => {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-broken-provider-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	const missing = join(directory, "missing-assets");
+	assert.throws(
+		() => createProvider({ assetRoot: missing }),
+		{ message: /opengis-skill: cannot load skill assets from .*missing-assets: skill asset directory not found/u }
+	);
+});
+
+test("createProvider rejects an unknown scenario before listing anything", (t) => {
+	const fixture = createScratchProvider(t);
+	assert.throws(() => createProvider({ assetRoot: fixture.assets, adaptationRoot: fixture.adaptations, config: { scenario: "webb" } }), /unknown scenario "webb"/u);
+});
+
+test("a candidate without upstream metadata still carries frozen routing arrays", async (t) => {
+	const fixture = createScratchProvider(t);
+	const provider = createProvider({ assetRoot: fixture.assets, adaptationRoot: fixture.adaptations });
+	const [candidate] = await provider.list({});
+	assert.deepEqual(candidate.metadata.tags, []);
+	assert.deepEqual(candidate.metadata.groups, []);
+	assert.deepEqual(candidate.metadata.keywords, []);
+	assert.equal(Object.hasOwn(candidate.metadata, "category"), false, "an absent category must stay absent, not undefined");
+	assert.equal(Object.isFrozen(candidate.metadata.tags), true);
+	assert.equal(Object.isFrozen(candidate.metadata), true);
+});
+
+test("a failed shared-guidance read is retried instead of poisoning the provider", async (t) => {
+	const fixture = createScratchProvider(t);
+	rmSync(join(fixture.adaptations, "common.md"));
+	const provider = createProvider({ assetRoot: fixture.assets, adaptationRoot: fixture.adaptations });
+	const [candidate] = await provider.list({});
+	await assert.rejects(() => provider.get(candidate, {}), /cannot read the shared DSH adaptation/u);
+	copyFileSync(join(root, "adaptations", "common.md"), join(fixture.adaptations, "common.md"));
+	const definition = await provider.get(candidate, {});
+	assert.ok(definition.content.includes(COMMON_HEADING), "the retry must read the guidance after the first failure");
+});
+
+test("a SKILL.md that turns malformed after listing fails with plugin context", async (t) => {
+	const fixture = createScratchProvider(t);
+	const provider = createProvider({ assetRoot: fixture.assets, adaptationRoot: fixture.adaptations });
+	const [candidate] = await provider.list({});
+	writeFileSync(candidate.locator, "# no frontmatter\n");
+	await assert.rejects(() => provider.get(candidate, {}), /opengis-skill: .*missing YAML frontmatter/u);
+});
+
+test("a SKILL.md that renames itself after listing is rejected", async (t) => {
+	const fixture = createScratchProvider(t);
+	const provider = createProvider({ assetRoot: fixture.assets, adaptationRoot: fixture.adaptations });
+	const [candidate] = await provider.list({});
+	writeFileSync(candidate.locator, '---\nname: beta\ndescription: "Use when testing the rename."\n---\n\n# Beta\n');
+	await assert.rejects(() => provider.get(candidate, {}), /now declares "beta" but was listed as "alpha"/u);
+});
+
+
+test("apply tolerates a registry that provides no control object", async () => {
+	let provider;
+	const host = {
+		skills: {
+			registerProvider(create) {
+				provider = create();
+				return () => {};
+			}
+		}
+	};
+	apply(host, {});
+	assert.equal(provider.name, "opengis");
+	const listed = await provider.list({});
+	assert.equal(listed.length, 45);
+});
+
+test("get() accepts a lookup without context", async () => {
+	const provider = createProvider();
+	const [candidate] = await provider.list({});
+	const definition = await provider.get(candidate);
+	assert.equal(definition.name, candidate.name);
+});
+
+

@@ -62,3 +62,41 @@ test("findMarkdownLinkProblems reports missing, escaping, and malformed links", 
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("relativeMarkdownLinks skips empty targets and keeps one level of parentheses", () => {
+	assert.deepEqual(relativeMarkdownLinks(""), []);
+	assert.deepEqual(relativeMarkdownLinks("[](   )"), []);
+	assert.deepEqual(relativeMarkdownLinks("[x]()"), []);
+	assert.deepEqual(relativeMarkdownLinks("[p](reference/foo_(bar).md)"), ["reference/foo_(bar).md"]);
+	assert.deepEqual(relativeMarkdownLinks("[a](b\nc)"), []);
+});
+
+test("resolveMarkdownLink handles empty, fragment-only, and encoded targets", () => {
+	const fromFile = join("/tmp", "docs", "README.md");
+	assert.deepEqual(resolveMarkdownLink(fromFile, ""), { path: fromFile, fragment: "" });
+	assert.deepEqual(resolveMarkdownLink(fromFile, "#"), { path: fromFile, fragment: "" });
+	assert.deepEqual(resolveMarkdownLink(fromFile, "%20"), { path: resolve("/tmp/docs", " "), fragment: "" });
+	assert.deepEqual(resolveMarkdownLink(fromFile, "a.md?x=1#frag"), { path: resolve("/tmp/docs", "a.md?x=1"), fragment: "frag" });
+});
+
+test("isInsideDirectory folds case only on the host platform", (context) => {
+	const original = process.platform;
+	const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
+	if (descriptor?.configurable !== true) {
+		context.skip("process.platform is not redefinable on this runtime");
+		return;
+	}
+	const root = "/tmp/Assets";
+	try {
+		Object.defineProperty(process, "platform", { value: "linux", configurable: true });
+		assert.equal(isInsideDirectory(root, "/tmp/assets/a.md"), false);
+		assert.equal(isInsideDirectory(root, "/tmp/Assets/a.md"), true);
+	} finally {
+		Object.defineProperty(process, "platform", descriptor);
+	}
+	assert.equal(process.platform, original);
+});
+
+test("findMarkdownLinkProblems returns nothing for an empty document", () => {
+	assert.deepEqual(findMarkdownLinkProblems(join("/tmp", "SKILL.md"), "", "/tmp"), []);
+});

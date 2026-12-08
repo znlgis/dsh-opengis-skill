@@ -9,17 +9,21 @@ import {
 	adaptationProblems,
 	citedCoreTools,
 	citedTools,
+	clearDegradation,
 	commonProblems,
 	composeSkillContent,
 	CORE_TOOLS,
 	DEGRADE_ADAPTATION_MISSING,
 	degradationsOf,
 	inspectAdaptationSync,
+	isMissingFile,
 	listAdaptations,
 	OPTIONAL_TOOLS,
 	readAdaptation,
 	readAdaptationSync,
+	readCommon,
 	readCommonSync,
+	recordDegradation,
 	SKILL_SEPARATOR
 } from "../lib/adaptations.js";
 import { readSkillCatalog } from "../lib/catalog.js";
@@ -229,4 +233,209 @@ test("commonProblems requires the shared guidance to cite core tools", () => {
 		commonProblems(text.replaceAll("`", "")).some((problem) => problem.includes("core DeepSeek Harness tool")),
 		"stripping every tool citation must fail the shared guidance"
 	);
+});
+
+test("a missing adaptation file is reported with its path and cause", () => {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-adaptation-missing-"));
+	try {
+		const missing = join(directory, "adaptations");
+		assert.throws(() => readAdaptationSync(missing, "gdal"), (cause) => {
+			assert.equal(cause.message, 'cannot read the DSH adaptation for skill "gdal": ' + join(missing, "gdal.md") + " (ENOENT; run npm run validate)");
+			assert.equal(cause.cause.code, "ENOENT");
+			return true;
+		});
+		assert.throws(() => readCommonSync(missing), (cause) => {
+			assert.equal(cause.message, "cannot read the shared DSH adaptation: " + join(missing, "common.md") + " (ENOENT; run npm run validate)");
+			assert.equal(cause.cause.code, "ENOENT");
+			return true;
+		});
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("a non-missing read failure is wrapped for sync and async readers", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-adaptation-failure-"));
+	try {
+		const name = "bad\u0000name";
+		const file = join(directory, name + ".md");
+		const message = 'cannot read the DSH adaptation for skill "' + name + '": ' + file + " (ERR_INVALID_ARG_VALUE; run npm run validate)";
+		assert.throws(() => readAdaptationSync(directory, name), { message });
+		assert.throws(() => inspectAdaptationSync(directory, name), { message });
+		await assert.rejects(() => readAdaptation(directory, name), { message });
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("readCommon loads the shared guidance and reports missing or malformed files", async () => {
+	assert.equal(await readCommon(adaptationRoot), readCommonSync(adaptationRoot));
+	const directory = mkdtempSync(join(tmpdir(), "opengis-common-async-"));
+	try {
+		await assert.rejects(() => readCommon(directory), { message: "cannot read the shared DSH adaptation: " + join(directory, "common.md") + " (ENOENT; run npm run validate)" });
+		writeFileSync(join(directory, "common.md"), "## 不是必需的标题\n");
+		await assert.rejects(() => readCommon(directory), /shared DSH adaptation must start with/u);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("an empty adaptation file is rejected with the exact heading message", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-adaptation-empty-"));
+	try {
+		writeFileSync(join(directory, "gdal.md"), "");
+		const expected = 'DSH adaptation for skill "gdal" must start with "## DeepSeek Harness 使用建议": ' + join("<adaptations>", "gdal.md");
+		assert.throws(() => readAdaptationSync(directory, "gdal"), { message: expected });
+		assert.throws(() => inspectAdaptationSync(directory, "gdal"), { message: expected });
+		await assert.rejects(() => readAdaptation(directory, "gdal"), { message: expected });
+		writeFileSync(join(directory, "common.md"), "\r\n");
+		await assert.rejects(() => readCommon(directory), { message: 'shared DSH adaptation must start with "## DeepSeek Harness 通用约定"' });
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("readAdaptation and readCommon propagate a cancellation unchanged", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-adaptation-abort-"));
+	try {
+		const controller = new AbortController();
+		const signal = controller.signal;
+		controller.abort(new Error("caller cancelled"));
+		await assert.rejects(() => readAdaptation(directory, "gdal", signal), { name: "AbortError" });
+		await assert.rejects(() => readCommon(adaptationRoot, signal), { name: "AbortError" });
+		assert.deepEqual(degradationsOf(directory), []);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("isMissingFile classifies only missing-path codes", () => {
+	assert.equal(isMissingFile({ code: "ENOENT" }), true);
+	assert.equal(isMissingFile({ code: "ENOTDIR" }), true);
+	assert.equal(isMissingFile({ code: "EISDIR" }), true);
+	assert.equal(isMissingFile({ code: "EACCES" }), false);
+	assert.equal(isMissingFile({ code: 42 }), false);
+	assert.equal(isMissingFile(undefined), false);
+	assert.equal(isMissingFile(null), false);
+	assert.equal(isMissingFile("ENOENT"), false);
+	assert.equal(isMissingFile(new Error("boom")), false);
+});
+
+test("recordDegradation overwrites stale reasons and clearDegradation forgets silently", () => {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-degradation-table-"));
+	try {
+		const first = join(directory, "first");
+		const second = join(directory, "second");
+		assert.deepEqual(degradationsOf(first), []);
+		recordDegradation(first, "beta", DEGRADE_ADAPTATION_MISSING);
+		recordDegradation(first, "alpha", DEGRADE_ADAPTATION_MISSING);
+		assert.deepEqual(degradationsOf(first), [
+			{ skill: "alpha", reason: DEGRADE_ADAPTATION_MISSING },
+			{ skill: "beta", reason: DEGRADE_ADAPTATION_MISSING }
+		]);
+		recordDegradation(first, "alpha", "replaced");
+		assert.deepEqual(degradationsOf(first)[0], { skill: "alpha", reason: "replaced" });
+		clearDegradation(first, "alpha");
+		assert.deepEqual(degradationsOf(first), [{ skill: "beta", reason: DEGRADE_ADAPTATION_MISSING }]);
+		clearDegradation(second, "nothing");
+		assert.deepEqual(degradationsOf(second), []);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("listAdaptations lists markdown basenames only and rejects a missing root", () => {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-adaptations-list-"));
+	try {
+		writeFileSync(join(directory, "beta.md"), "# b");
+		writeFileSync(join(directory, "alpha.md"), "# a");
+		writeFileSync(join(directory, "notes.txt"), "x");
+		mkdirSync(join(directory, "nested"));
+		assert.deepEqual(listAdaptations(directory), ["alpha", "beta"]);
+		assert.throws(() => listAdaptations(join(directory, "missing")), { code: "ENOENT" });
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("citedTools deduplicates and ignores non-whitelisted identifiers", () => {
+	assert.deepEqual(citedTools("`foo` `read` `read` `READ` read"), ["read"]);
+	assert.deepEqual(citedTools(""), []);
+});
+
+test("normalizeAdaptation collapses CRLF and lone CR", () => {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-adaptation-cr-"));
+	try {
+		writeFileSync(join(directory, "gdal.md"), "## DeepSeek Harness 使用建议\r\n\r- **加载与引用**：x\r");
+		assert.equal(readAdaptationSync(directory, "gdal"), "## DeepSeek Harness 使用建议\n\n- **加载与引用**：x");
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("adaptationProblems enforces the character budget and the sub-bullet floors", () => {
+	const heading = "## DeepSeek Harness 使用建议";
+	const overdrawn = heading + "\n\n" + "x".repeat(4000);
+	assert.ok(adaptationProblems("gdal", overdrawn).includes("adaptations/gdal.md: " + overdrawn.length + " characters exceeds the 4000-character budget"));
+	const bare = heading + "\n\n" + "补充".repeat(600);
+	const problems = adaptationProblems("gdal", bare);
+	assert.ok(problems.includes("adaptations/gdal.md: needs at least 5 bullets of the form \"- **label**：…\""));
+	assert.ok(problems.includes("adaptations/gdal.md: must name at least one concrete command or tool in backticks"));
+	assert.ok(problems.includes("adaptations/gdal.md: carries 0 sub-bullet(s), needs at least 8 so each label breaks into concrete items"));
+	const short = heading + "\n\n- **加载与引用**：" + "`read`" + " 正文。";
+	assert.ok(adaptationProblems("gdal", short).includes("adaptations/gdal.md: " + short.length + " characters is too short for DSH guidance (minimum 900)"));
+});
+
+test("adaptationProblems names the labels that lack sub-bullets", () => {
+	const labels = ["加载与引用", "执行环境", "先探测版本", "验证产物", "风险与权限"];
+	const rows = ["## DeepSeek Harness 使用建议", ""];
+	for (const [index, label] of labels.entries()) {
+		rows.push("- **" + label + "**：" + "`read` 与 `bash` 一起用。");
+		if (index < 3) {
+			rows.push("  - 子项一 `bash`。");
+			rows.push("  - 子项二 `read`。");
+		}
+	}
+	const text = rows.join("\n") + "\n\n" + "补充说明".repeat(200);
+	assert.ok(
+		adaptationProblems("gdal", text).includes(
+			"adaptations/gdal.md: 3 label(s) decompose into sub-bullets, needs at least 4; add two-space \"- \" items under 验证产物"
+		),
+		"the message must name the first label without sub-bullets"
+	);
+});
+
+test("commonProblems reports every structural failure", () => {
+	const text = readCommonSync(adaptationRoot);
+	const label = "adaptations/common.md";
+	assert.ok(commonProblems(text + "\r").includes(label + ": contains CR bytes; adaptations must use LF"));
+	assert.ok(commonProblems(text.replace("## DeepSeek Harness 通用约定", "## 其它标题")).includes(label + ": must start with \"## DeepSeek Harness 通用约定\""));
+	assert.ok(commonProblems(text + "\n# 顶层标题").includes(label + ": must not carry a top-level heading"));
+	const short = "## DeepSeek Harness 通用约定\n";
+	assert.ok(commonProblems(short).includes(label + ": " + short.length + " characters is too short for the shared guidance (minimum 2600)"));
+	const long = text + "x".repeat(9000);
+	assert.ok(commonProblems(long).includes(label + ": " + long.length + " characters exceeds the 9000-character budget"));
+	const fewBullets = "## DeepSeek Harness 通用约定\n" + "x".repeat(3000);
+	assert.ok(commonProblems(fewBullets).includes(label + ": needs at least 14 bullets of the form \"- **label**：…\""));
+	assert.ok(commonProblems(text + "\nTODO 补全").includes(label + ": still contains an unfinished marker (TODO/FIXME/TBD/待补充/占位)"));
+	assert.deepEqual(commonProblems(text + "\n凭据可以用占位符。"), [], "占位符 must not be treated as an unfinished marker");
+});
+
+test("commonProblems guards optional-plugin citations with a fallback", () => {
+	const text = readCommonSync(adaptationRoot);
+	assert.equal(
+		commonProblems(text + "\n用 " + "`ops_bash`" + " 执行命令。").includes(
+			"adaptations/common.md: cites optional-plugin tool(s) ops_bash without stating the fallback for sessions that do not expose them"
+		),
+		true
+	);
+	assert.equal(commonProblems(text + "\n没有 " + "`ops_bash`" + " 时退回 " + "`bash`" + "。").some((problem) => problem.includes("optional-plugin")), false);
+});
+
+test("composeSkillContent joins the blocks with exact separators", () => {
+	const body = "  # GDAL\n\nBody.  ";
+	const skill = "\n## DeepSeek Harness 使用建议\n\n- x\n";
+	const shared = "\n## DeepSeek Harness 通用约定\n\n- y\n";
+	assert.equal(composeSkillContent(body, skill, shared), "  # GDAL\n\nBody." + SKILL_SEPARATOR + "## DeepSeek Harness 使用建议\n\n- x\n\n## DeepSeek Harness 通用约定\n\n- y\n");
+	assert.equal(composeSkillContent(body, "", shared), "  # GDAL\n\nBody." + SKILL_SEPARATOR + "## DeepSeek Harness 通用约定\n\n- y\n");
 });

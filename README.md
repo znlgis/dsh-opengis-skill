@@ -16,9 +16,9 @@
 > frontmatter) is exposed on the provider candidate. Zero runtime dependencies: every
 > asset ships inside the npm package.
 >
-> Compatibility: DeepSeek Harness `>=0.2.0-rc.2 <0.3.0-0` (verified end to end against
-> `0.2.2-rc.5`, the current desktop/nightly build); Node.js `>=22` for development
-> only. MIT licensed.
+> Compatibility: DeepSeek Harness `>=0.2.0-rc.2 <0.4.0-0`, verified end to end against
+> `0.3.0-rc.1` (the running desktop build) and `0.2.2-rc.5`; Node.js `>=22` for
+> development only. MIT licensed.
 
 DeepSeek Harness 的 **OpenGIS 技能包插件**：把 [opengis-skills](https://github.com/znlgis/opengis-skills) 中 `gis/` 分类的 GIS 技能打包成可安装、可启停的 DSH bundle。会话技能目录只列出名称与描述，技能正文与参考资料按需加载。
 
@@ -40,7 +40,9 @@ DeepSeek Harness 的 **OpenGIS 技能包插件**：把 [opengis-skills](https://
 
 ## 兼容性
 
-- **DeepSeek Harness**：`>=0.2.0-rc.2 <0.3.0-0`（`package.json` 的 `engines.dsh`）。本包通过 Host 提供的 `ctx.skills` 注册 provider，遵循 `@deepseek-ai/dsh-skill` 的 registry API 与 candidate/definition 契约。**已实测版本：`0.2.2-rc.5`**（当前桌面/nightly 发行版）——其中 `registerProvider((control) => provider)`、`list()` 的完整数组简写、`get()` 的 `SkillDefinition | undefined` 返回值、`BUNDLED_SKILL_RANK = 600` 与本包实现一致；更早的 `0.2.x` 版本只在 `engines.dsh` 声明的范围内被假定兼容，未逐一验证。这层证据是机器可读的：`package.json` 的 `dsh.compatibility` 列出实测版本与对应测试文件（`verified[].evidence`），`npm run compat:report` 重新执行这些测试并生成 [docs/compatibility.md](./docs/compatibility.md)（含生成时间、命令、退出码与通过/失败数；执行不了的套件写 `not-run` 与原因，不会伪造 pass）。
+- **DeepSeek Harness**：`>=0.2.0-rc.2 <0.4.0-0`（`package.json` 的 `engines.dsh`）。本包通过 Host 提供的 `ctx.skills` 注册 provider，遵循 `@deepseek-ai/dsh-skill` 的 registry API 与 candidate/definition 契约。**已实测版本：`0.3.0-rc.1`（当前桌面发行版）与 `0.2.2-rc.5`**——两者的 `registerProvider((control) => provider)`（含注册级 `signal` 与可选 `invalidate`）、`list()` 的完整数组简写、`get()` 的 `SkillDefinition | undefined` 返回值、`BUNDLED_SKILL_RANK = 600`、`SkillCandidate.metadata` 以及 `validateCandidate`/`validateDefinition` 的校验规则都与本包实现一致；0.3.0-rc.1 新增的可选字段 `whenToUse` 与本包无关，不构成破坏。更早或更晚的版本只在 `engines.dsh` 声明的范围内被**假定**兼容，未逐一验证。
+- **版本区间为什么这样写**：DSH 在挂载插件行之前用 `semver.satisfies(runtime, engines.dsh, { includePrerelease: true })` 判定兼容（`dsh-app-boot` 的 `lib/types/plugin-compatibility`），不满足时**整行拒绝**、技能目录直接消失且不给任何豁免提示。上界写 `<0.4.0-0` 而不是 `<0.4.0`：前者把 0.4 的预发布也挡在外面，后者会把它们放进来。这条判定由 `test/dsh-engines-range.test.mjs` 守住——它借用**本机安装的那份 semver** 跑与宿主相同的调用，断言「当前运行版本满足声明」「每个 `verified` 版本都满足声明」「区间仍拒绝下一条发行线」「当前发行线有实测记录」；把 0.6.0 的上界改回去，这个测试会立刻红。
+- **兼容性证据是机器可读的**：`package.json` 的 `dsh.compatibility` 列出实测版本与对应测试文件（`verified[].evidence`），`assumed` 写清哪些区间只是声明、为什么。`npm run compat:report` 重新执行这些测试并生成 [docs/compatibility.md](./docs/compatibility.md)（含生成时间、命令、退出码与通过/失败数；执行不了的套件写 `not-run` 与原因，不会伪造 pass）。`npm run validate` 会核对 `verified[].evidence` 指向的文件真实存在，所以证据不会退化成散文。
 - **candidate `metadata`**：宿主契约里的 `SkillCandidate` 与 `SkillDefinition` 都声明了可选的 `metadata`。本包**有意只放在 candidate 上**：registry 的 `toSummary()` 会把它从 `list()` 摘要中丢弃，`skill` 工具渲染也只读名称、描述与正文，所以 definition 不携带它是设计选择而非契约限制；多带一个字段只会增加无谓的载荷。
 - **Node.js**：`>=22`（`engines.node`）。仅开发脚本与测试需要，插件本身运行在 DSH 内。
 - **运行时依赖**：无。`dependencies` 为空，只使用 Node 内置模块，不 import DSH 内部包。
@@ -194,7 +196,7 @@ dsh plugin --profile <profile> remove @dsh-gis/dsh-opengis-skill
 - **分层存放**：`assets/<skill>/SKILL.md` 是上游逐字节快照；`adaptations/common.md` 是每个技能都会读到的通用约定（技能加载与兄弟技能、reference 分段读取、`ops_bash`/`pwsh`/`run_code` 分工、Windows 改写、后台作业、`present` 交付、`ask_user_question` 确认、沙箱与审批、外部资料）；`adaptations/<skill>.md` 是该技能独有的执行建议（先读哪个 reference、命令跑在哪、探测什么版本、怎么验证、哪些操作要先确认）。
 - **加载时拼接**：provider 的 `get` 把「上游正文 + `## DeepSeek Harness 使用建议` + `## DeepSeek Harness 通用约定`」拼成一次加载结果，正文与 `reference/*.md` 的相对链接仍以技能目录为基准解析，不需要额外配置。
 - **硬约束保证「确实是 DSH」**：`<skill>.md` 必须 900–4000 字符、含 5 个固定要点、至少点名 2 个核心工具，「先探测版本」「验证产物」两条必须各带一条反引号命令，并且至少 4 个要点要拆成子条目、全文至少 8 条子条目；`common.md` 至少 14 条要点、覆盖 8 个以上核心工具。工具名从固定白名单里数，所以「读一下文件」这种泛泛叙述不算数。
-- **能力按来源分级**：`lib/adaptations.js` 把工具白名单拆成 `CORE_TOOLS`（DSH 官方分发自带的工具：`bash`/`pwsh`、文件与检索、`job_*`、`subagent` 家族、`skill`、`present`、`todo_write`、Web、`working_directory`、`ask_user_question`、目标与 Agent Teams 等，已对照 `0.2.2-rc.5` 的 `dsh-base` 与 web 预设核实）与 `OPTIONAL_TOOLS`（第三方插件与可选预设：`ops_bash`、`run_code`、`load_workspace_dependencies`、桌面控制、定时任务、MCP 资源、配置管理等）；最低引用数只算核心工具，可选工具必须写成「会话提供时……否则退回……」的形态，避免在没有该插件的会话里给出无法执行的指引。
+- **能力按来源分级**：`lib/adaptations.js` 把工具白名单拆成 `CORE_TOOLS`（DSH 官方分发自带的工具：`bash`/`pwsh`、文件与检索、`job_*`、`subagent` 家族、`skill`、`present`、`todo_write`、Web、`ask_user_question`、目标与 Agent Teams 等，已对照 `0.3.0-rc.1` 的 `dsh-base` 与 web 预设核实；`working_directory` 自 DSH 0.2.2-rc.3 移除该工具后不再计入核心工具，命令改用 `workdir` 参数、目录以用户上下文的 `Current working directory` 为准）与 `OPTIONAL_TOOLS`（第三方插件与可选预设：`ops_bash`、`run_code`、`load_workspace_dependencies`、桌面控制、定时任务、MCP 资源、配置管理等）；最低引用数只算核心工具，可选工具必须写成「会话提供时……否则退回……」的形态，避免在没有该插件的会话里给出无法执行的指引。
 - **不随上游漂移**：同步只覆盖 `assets/` 与 `upstream.json`，不会碰 `adaptations/`；上游新增技能时 `npm run validate` 会点名缺少适配文件的技能，补齐后再发布，避免悄悄发布一个没有 DSH 指南的技能。
 - **只写这个 harness 里才成立的事实**：通用约定按 DSH 的真实行为写，而不是泛泛的「用终端跑」——前台命令超时会被提升成后台作业并返回 `jobId`（不要重跑）、随包 Python 有 numpy/pandas/Pillow 但没有 GDAL/Shapely/GeoPandas 绑定（`load_workspace_dependencies` 只用来取解释器与 Node 路径）、Agent Teams/桌面控制/定时任务属于可选插件（会话里没有就退回 `todo_write` + 后台作业 + `subagent`）、`ops_bash` 与官方 `bash` 是同一个 shell 消费者的两种暴露方式（没有插件时把正文里的 `ops_bash` 换成 `bash`）。
 - **自检**：`npm run check:adaptations` 只校验适配层（可传入技能名）；`npm run validate` 会同时校验适配层的结构、长度、工具覆盖、子条目、相对链接，以及适配文件里用反引号提到的 `reference/*.md` 是否真的存在于该技能目录。`npm run check:citations` 再往前一步：校验适配层指向的技能确实存在、引用的三段式版本号能在该技能正文里找到。

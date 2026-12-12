@@ -7,19 +7,20 @@
 
 | 项 | 值 |
 | --- | --- |
-| 生成时间 | 2026-12-08T17:02:55.767Z（UTC） |
+| 生成时间 | 2026-12-12T12:05:57.852Z（UTC） |
 | 包版本 | `0.6.0` |
 | 报告脚本版本 | 1（`scripts/compat-report.mjs`） |
 | Node | v24.9.0 |
 | 平台 | win32 x64 |
-| 本机 DSH 版本探测 | `0.2.2-rc.5` |
+| 本机 DSH 版本探测 | `0.3.0-rc.1` |
 
 ## 证据
 
 | 测试文件 | 说明 | 命令 | 退出码 | 通过 | 失败 | 跳过 | 耗时 | 判定 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `test/dsh-contract.test.mjs` | skill 注册表契约回归 | `node --test --test-reporter=tap test/dsh-contract.test.mjs` | 0 | 8 | 0 | 0 | 263 ms | pass |
-| `test/dsh-integration.test.mjs` | 真实 DSH 注册表集成 | `node --test --test-reporter=tap test/dsh-integration.test.mjs` | 0 | 1 | 0 | 0 | 329 ms | pass |
+| `test/dsh-contract.test.mjs` | skill 注册表契约回归 | `node --test --test-reporter=tap test/dsh-contract.test.mjs` | 0 | 8 | 0 | 0 | 191 ms | pass |
+| `test/dsh-integration.test.mjs` | 真实 DSH 注册表集成 | `node --test --test-reporter=tap test/dsh-integration.test.mjs` | 0 | 1 | 0 | 0 | 288 ms | pass |
+| `test/dsh-engines-range.test.mjs` | 版本区间守卫（engines.dsh） | `node --test --test-reporter=tap test/dsh-engines-range.test.mjs` | 0 | 1 | 0 | 0 | 305 ms | pass |
 
 ## 判定口径
 
@@ -29,5 +30,5 @@
 
 ## 汇总
 
-共 2 个证据套件：2 个 pass，0 个未 pass。
+共 3 个证据套件：3 个 pass，0 个未 pass。
 

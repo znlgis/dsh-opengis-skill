@@ -35,7 +35,7 @@
     ".editorconfig"
   ],
   "engines": {
-    "dsh": ">=0.2.0-rc.2 <0.3.0-0",
+    "dsh": ">=0.2.0-rc.2 <0.4.0-0",
     "node": ">=22"
   },
   "dsh": {
@@ -55,12 +55,38 @@
           "date": "2026-11-24",
           "result": "pass",
           "evidence": "test/dsh-integration.test.mjs"
+        },
+        {
+          "version": "0.3.0-rc.1",
+          "date": "2026-12-12",
+          "result": "pass",
+          "evidence": "test/dsh-contract.test.mjs"
+        },
+        {
+          "version": "0.3.0-rc.1",
+          "date": "2026-12-12",
+          "result": "pass",
+          "evidence": "test/dsh-integration.test.mjs"
+        },
+        {
+          "version": "0.3.0-rc.1",
+          "date": "2026-12-12",
+          "result": "pass",
+          "evidence": "test/dsh-engines-range.test.mjs"
         }
       ],
       "assumed": [
         {
           "range": ">=0.2.0-rc.2 <0.2.2-rc.5",
-          "reason": "engines.dsh 声明范围，未逐一实测"
+          "reason": "engines.dsh 声明范围的下半段，未逐一实测"
+        },
+        {
+          "range": ">0.2.2-rc.5 <0.3.0-rc.1",
+          "reason": "0.2.3 与 0.3.0 的预发布过渡区间，未逐一实测；名单里有两个端点都是实测版本"
+        },
+        {
+          "range": ">0.3.0-rc.1 <0.4.0-0",
+          "reason": "0.3.x 后续预发布，契约若在工作目录未覆盖处再变，需要一次新的实测"
         }
       ]
     }

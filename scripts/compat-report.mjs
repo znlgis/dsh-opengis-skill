@@ -42,6 +42,10 @@ export const SUITES = [
 	{
 		file: "test/dsh-integration.test.mjs",
 		label: "真实 DSH 注册表集成"
+	},
+	{
+		file: "test/dsh-engines-range.test.mjs",
+		label: "版本区间守卫（engines.dsh）"
 	}
 ];
 

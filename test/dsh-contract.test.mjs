@@ -10,7 +10,7 @@ import { apply, createProvider, inject, name } from "../lib/index.js";
  * The registry validates every candidate and definition at runtime and throws
  * on a malformed field, which turns one bad entry into a broken skill catalog
  * for the whole session. These tests mirror the rules enforced by
- * "@deepseek-ai/dsh-skill" 0.2.2-rc.5 ("validateCandidate" and
+ * "@deepseek-ai/dsh-skill" 0.3.0-rc.1 ("validateCandidate" and
  * "validateDefinition") against the real packaged catalog, so a change here
  * fails in "npm test" instead of in an installed host.
  *

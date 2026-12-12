@@ -233,7 +233,11 @@ test("compat cli reports a write failure and a failing suite", () => {
 });
 
 test("the default suite list names both evidence suites", () => {
-  assert.deepEqual(SUITES.map((suite) => suite.file), ["test/dsh-contract.test.mjs", "test/dsh-integration.test.mjs"]);
+  assert.deepEqual(SUITES.map((suite) => suite.file), [
+    "test/dsh-contract.test.mjs",
+    "test/dsh-integration.test.mjs",
+    "test/dsh-engines-range.test.mjs"
+  ]);
 });
 
 test("diagnose formatReport renders JSON or the human summary", () => {

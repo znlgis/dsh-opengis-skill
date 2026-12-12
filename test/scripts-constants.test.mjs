@@ -16,7 +16,8 @@ test("the compat report marker and format version are literal", () => {
   assert.equal(REPORT_VERSION, 1);
   assert.deepEqual(SUITES.map((suite) => [suite.file, suite.label]), [
     ["test/dsh-contract.test.mjs", "skill 注册表契约回归"],
-    ["test/dsh-integration.test.mjs", "真实 DSH 注册表集成"]
+    ["test/dsh-integration.test.mjs", "真实 DSH 注册表集成"],
+    ["test/dsh-engines-range.test.mjs", "版本区间守卫（engines.dsh）"]
   ]);
 });
 

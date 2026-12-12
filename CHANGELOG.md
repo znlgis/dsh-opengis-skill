@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-12
+
+### Fixed — DeepSeek Harness 0.3.0-rc.1 适配
+
+- **`engines.dsh` 放宽到 `>=0.2.0-rc.2 <0.4.0-0`**（原为 `>=0.2.0-rc.2 <0.3.0-0`）。DSH 在挂载插件行之前用 `semver.satisfies(runtime, engines.dsh, { includePrerelease: true })` 判定兼容（`dsh-app-boot` 的 `lib/types/plugin-compatibility`），不满足时整行拒绝：0.3.0-rc.1 下本包的 bundle 行报 `incompatible-version`，45 个 GIS 技能一个都不出现在会话目录里。上界取 `<0.4.0-0` 而不是 `<0.4.0`，因为后者会把 0.4 的预发布一起放进来。0.3.0-rc.1 的 `dsh-skill` 契约经核对与本包实现一致（`registerProvider` 的 `signal`/`invalidate` 控制、`list()` 的完整数组简写、`get()` 的 `SkillDefinition | undefined`、`BUNDLED_SKILL_RANK = 600`、`SkillCandidate.metadata`、`validateCandidate`/`validateDefinition` 规则），新增的可选字段 `whenToUse` 不涉及本包，因此本次是版本声明的修正而不是注册逻辑的改写。
+- **新增 `test/dsh-engines-range.test.mjs`**：把这类「版本声明漂移」变成可回归的测试。它借本机安装的那份 `semver` 跑与宿主相同的调用，断言四件事——当前运行版本满足 `engines.dsh`、每个 `dsh.compatibility.verified` 版本都满足、区间仍拒绝下一条发行线（`0.4.0-0` 与 `0.4.0-alpha.1`）、当前发行线有实测记录。把上界改回 `<0.3.0-0` 会立刻失败并打印「the host refuses the whole bundle, so the skill catalog disappears」；未安装 DSH 时跳过。
+- **`dsh.compatibility` 补 0.3.0-rc.1 证据**：`verified` 增加 0.3.0-rc.1 的三条记录（契约回归、真实注册表集成、版本区间守卫），`assumed` 改成三段并各自写明理由（`>=0.2.0-rc.2 <0.2.2-rc.5`、`>0.2.2-rc.5 <0.3.0-rc.1`、`>0.3.0-rc.1 <0.4.0-0`），把「实测」与「只是声明」分开。
+
+### Fixed — 工具白名单里已不存在的 `working_directory`
+
+- **`CORE_TOOLS` 移除 `working_directory`**（`lib/adaptations.js`）：DSH 0.2.2-rc.3 起已删除该模型工具及其包，命令改用 `workdir` 参数、目录以用户上下文的 `Current working directory` 为准，只剩 Host 操作能移动会话目录。它留在核心工具名单里，等于允许适配层写出「模型去调用一个宿主只会回 `unknown tool` 的工具」而被校验放过。45 个适配文件都没有引用它，移除不影响任何技能的引号门槛。
+- **`OPTIONAL_TOOLS` 增加 `enter_worktree`/`exit_worktree`**：二者来自可选 bundle `dsh-experimental-tool-worktree` 而非基础分发，会话可能没有，因此只能与「退回相对路径」的写法一起出现。
+- **工具来源注释按 0.3.0-rc.1 重新核对**：`CORE_TOOLS` 的其余 31 个工具在 0.3.0-rc.1 的 `dsh-base` 与 web 预设里逐个核实仍在注册；`test/constants.test.mjs` 的两张快照与 `README` 的说明同步更新。
+
+### Changed
+
+- **README 兼容性一节重写**：写清版本区间为什么这样写（宿主的判定调用、整行拒绝的后果、`<0.4.0-0` 与 `<0.4.0` 的区别）、实测版本变成 0.3.0-rc.1 与 0.2.2-rc.5 两个、新守卫测试守住哪些不变量。
+- **`docs/compatibility.md`** 重新生成，环境一行记录本次实测的 DSH 版本。
+
 ## [0.6.0] - 2026-12-09
 
 ### Added — 验证门禁：覆盖率、规则矩阵与变异测试

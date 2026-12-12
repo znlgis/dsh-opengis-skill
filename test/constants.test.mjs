@@ -47,7 +47,7 @@ test("the harness tool tables are exact and DSH_TOOLS concatenates them", () => 
   assert.equal(snapshot([...CORE_TOOLS]), snapshot([
     "skill", "bash", "pwsh", "read", "write", "edit", "grep", "glob", "read_image",
     "present", "todo_write", "subagent", "subagent_fork", "ask_user_question",
-    "job_output", "job_kill", "job_list", "web_fetch", "web_search", "working_directory",
+    "job_output", "job_kill", "job_list", "web_fetch", "web_search",
     "send_message", "wait_agent", "list_agents", "interrupt_agent", "team_task_create",
     "team_task_list", "team_task_get", "team_task_update", "create_goal", "get_goal",
     "update_goal", "list_subagent_models"
@@ -57,7 +57,7 @@ test("the harness tool tables are exact and DSH_TOOLS concatenates them", () => 
     "schedule_create", "schedule_list", "schedule_edit", "schedule_view",
     "list_mcp_resources", "read_mcp_resource", "config_backup", "config_import_plan",
     "config_import_apply", "config_restore", "config_list_snapshots", "config_sync_preview",
-    "config_sync_apply", "config_sync_pull", "config_sync_push"
+    "config_sync_apply", "config_sync_pull", "config_sync_push", "enter_worktree", "exit_worktree"
   ]));
   assert.equal(snapshot([...DSH_TOOLS]), snapshot([...CORE_TOOLS, ...OPTIONAL_TOOLS]));
   assert.equal(Object.isFrozen(CORE_TOOLS), true);

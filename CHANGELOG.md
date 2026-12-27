@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-27
+
 ### Fixed — DeepSeek Harness 0.4.0-rc.1 适配
 
 - **`engines.dsh` 放宽到 `>=0.2.0-rc.2 <0.5.0-0`**（原为 `>=0.2.0-rc.2 <0.4.0-0`）。DSH 在挂载插件行之前用 `semver.satisfies(runtime, engines.dsh, { includePrerelease: true })` 判定兼容（`dsh-app-boot` 的 `lib/types/plugin-compatibility`），上界 `<0.4.0-0` 在 0.4.0-rc.1 下不满足，整行会被拒绝加载，45 个 GIS 技能不会出现在会话目录里。上界取 `<0.5.0-0` 以保留对下一条发行线预发布的排除。0.4.0-rc.1 的 `dsh-skill` 契约经逐项核对未变：`registerProvider` 的 `signal` 与可选 `invalidate`、`list()` 完整数组简写、`get()` 的 `SkillDefinition | undefined`、`BUNDLED_SKILL_RANK = 600`、`validateCandidate`/`validateDefinition` 规则一致；`whenToUse` 仍是可选字段。

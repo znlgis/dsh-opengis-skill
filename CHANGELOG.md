@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — DeepSeek Harness 0.4.0-rc.1 适配
+
+- **`engines.dsh` 放宽到 `>=0.2.0-rc.2 <0.5.0-0`**（原为 `>=0.2.0-rc.2 <0.4.0-0`）。DSH 在挂载插件行之前用 `semver.satisfies(runtime, engines.dsh, { includePrerelease: true })` 判定兼容（`dsh-app-boot` 的 `lib/types/plugin-compatibility`），上界 `<0.4.0-0` 在 0.4.0-rc.1 下不满足，整行会被拒绝加载，45 个 GIS 技能不会出现在会话目录里。上界取 `<0.5.0-0` 以保留对下一条发行线预发布的排除。0.4.0-rc.1 的 `dsh-skill` 契约经逐项核对未变：`registerProvider` 的 `signal` 与可选 `invalidate`、`list()` 完整数组简写、`get()` 的 `SkillDefinition | undefined`、`BUNDLED_SKILL_RANK = 600`、`validateCandidate`/`validateDefinition` 规则一致；`whenToUse` 仍是可选字段。
+- **`dsh.compatibility` 补 0.4.0-rc.1 证据**：`verified` 新增 0.4.0-rc.1 的三条记录（契约回归、真实注册表集成、版本区间守卫）；`assumed` 新增 `>0.4.0-rc.1 <0.5.0-0`（0.4.x 后续预发布，需要新的实测），并把 `>0.3.0-rc.1 <0.4.0-0` 的说明改为 0.3.x/0.4.0 预发布过渡区间（两个端点 0.3.0-rc.1 与 0.4.0-rc.1 均已实测）。
+- **`interrupt_agent` 从 `CORE_TOOLS` 移入 `OPTIONAL_TOOLS`**（`lib/adaptations.js`）：0.4.0-rc.1 的 `dsh-base` 与 `standard`/`ptc`/`cordis` web 预设都把 `dsh-tool-subagent-control` 配成 `interrupt: false`，该工具默认不再出现在模型工具面；留在核心名单会允许适配层把它当默认核心工具引用。`test/constants.test.mjs` 与 `test/adaptations.test.mjs` 同步断言；没有适配文件引用它，核心工具门槛不变。
+- **`adaptations/common.md` 可选能力一段按 0.4 修正**：Agent Teams、桌面控制、派生会话仍属可选插件，`interrupt_agent` 与定时任务也可能不在当前会话（定时任务在 0.4 的 standard/ptc 预设默认挂载，其他预设或更早版本没有），保留「没有就退回」的措辞。
+- **文档与注释同步**：README 兼容性一节（实测版本、`<0.5.0-0` 上界、工具清单）与 `test/dsh-contract.test.mjs` 的契约版本注释改为 0.4.0-rc.1；`docs/compatibility.md` 由 `npm run compat:report` 重新生成。
+
 ## [0.6.1] - 2026-12-12
 
 ### Fixed — DeepSeek Harness 0.3.0-rc.1 适配

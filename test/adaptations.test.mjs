@@ -178,7 +178,7 @@ test("commonProblems rejects a stub shared file", () => {
 
 test("the tool whitelist splits core tools from optional-plugin capabilities", () => {
 	// Core: tools the official distribution itself ships (verified against the
-	// 0.2.2-rc.5 base bundle and the web-app preset that mounts the rest).
+	// 0.4.0-rc.1 base bundle and the web-app presets that mount the rest).
 	assert.ok(CORE_TOOLS.includes("skill"), "skill ships with the official distribution");
 	assert.ok(CORE_TOOLS.includes("bash"), "the official shell consumer is bash");
 	assert.ok(CORE_TOOLS.includes("read_image"), "read_image ships with the official distribution");
@@ -191,6 +191,8 @@ test("the tool whitelist splits core tools from optional-plugin capabilities", (
 	assert.ok(!CORE_TOOLS.includes("spawn_teammate"), "spawn_teammate belongs to a legacy Agent Teams tool");
 	assert.ok(OPTIONAL_TOOLS.includes("spawn_teammate"), "legacy tool names stay citable");
 	assert.ok(OPTIONAL_TOOLS.includes("windows_desktop"), "desktop control is an optional plugin");
+	assert.ok(!CORE_TOOLS.includes("interrupt_agent"), "0.4.0-rc.1 presets configure subagent-control with interrupt: false");
+	assert.ok(OPTIONAL_TOOLS.includes("interrupt_agent"), "interrupt_agent stays citable with a fallback");
 	const text = ["`skill`", "`spawn_teammate`", "`wait_agent`", "`read`"].join(" ");
 	assert.deepEqual(citedTools(text), ["skill", "spawn_teammate", "wait_agent", "read"]);
 	assert.deepEqual(citedCoreTools(text), ["skill", "wait_agent", "read"], "only core tools count toward the minimum");

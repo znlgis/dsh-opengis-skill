@@ -35,7 +35,7 @@
     ".editorconfig"
   ],
   "engines": {
-    "dsh": ">=0.2.0-rc.2 <0.4.0-0",
+    "dsh": ">=0.2.0-rc.2 <0.5.0-0",
     "node": ">=22"
   },
   "dsh": {
@@ -73,6 +73,24 @@
           "date": "2026-12-12",
           "result": "pass",
           "evidence": "test/dsh-engines-range.test.mjs"
+        },
+        {
+          "version": "0.4.0-rc.1",
+          "date": "2026-12-27",
+          "result": "pass",
+          "evidence": "test/dsh-contract.test.mjs"
+        },
+        {
+          "version": "0.4.0-rc.1",
+          "date": "2026-12-27",
+          "result": "pass",
+          "evidence": "test/dsh-integration.test.mjs"
+        },
+        {
+          "version": "0.4.0-rc.1",
+          "date": "2026-12-27",
+          "result": "pass",
+          "evidence": "test/dsh-engines-range.test.mjs"
         }
       ],
       "assumed": [
@@ -86,7 +104,11 @@
         },
         {
           "range": ">0.3.0-rc.1 <0.4.0-0",
-          "reason": "0.3.x 后续预发布，契约若在工作目录未覆盖处再变，需要一次新的实测"
+          "reason": "0.3.x 后续预发布，未逐一实测；名单里 0.3.0-rc.1 与 0.4.0-rc.1 两个端点都是实测版本"
+        },
+        {
+          "range": ">0.4.0-rc.1 <0.5.0-0",
+          "reason": "0.4.x 后续预发布，契约若在工作目录未覆盖处再变，需要一次新的实测"
         }
       ]
     }

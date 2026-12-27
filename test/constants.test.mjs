@@ -48,12 +48,12 @@ test("the harness tool tables are exact and DSH_TOOLS concatenates them", () => 
     "skill", "bash", "pwsh", "read", "write", "edit", "grep", "glob", "read_image",
     "present", "todo_write", "subagent", "subagent_fork", "ask_user_question",
     "job_output", "job_kill", "job_list", "web_fetch", "web_search",
-    "send_message", "wait_agent", "list_agents", "interrupt_agent", "team_task_create",
+    "send_message", "wait_agent", "list_agents", "team_task_create",
     "team_task_list", "team_task_get", "team_task_update", "create_goal", "get_goal",
     "update_goal", "list_subagent_models"
   ]));
   assert.equal(snapshot([...OPTIONAL_TOOLS]), snapshot([
-    "ops_bash", "run_code", "load_workspace_dependencies", "spawn_teammate", "windows_desktop",
+    "ops_bash", "run_code", "load_workspace_dependencies", "spawn_teammate", "interrupt_agent", "windows_desktop",
     "schedule_create", "schedule_list", "schedule_edit", "schedule_view",
     "list_mcp_resources", "read_mcp_resource", "config_backup", "config_import_plan",
     "config_import_apply", "config_restore", "config_list_snapshots", "config_sync_preview",

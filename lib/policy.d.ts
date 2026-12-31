@@ -1,0 +1,13 @@
+export declare const DENY_REASON: string;
+export declare const SKIP_ENV: "OPENGIS_GUARD_DISABLED";
+export declare function argumentText(args: unknown): string;
+export declare function tokenizeCommand(text: unknown): { tokens: string[]; segments: string[][] };
+export declare function classifyExecutable(token: unknown): { name: string; library: string | null; libraries: string[]; path: string | null };
+export declare function commandOfSegment(segment: string[]): { kind: "python" | "executable"; token: string; args: string[] } | undefined;
+export declare function isReadOnlySegment(command: { kind: string; token: string; args?: string[] } | undefined): boolean;
+export declare function findGisBinaries(text: unknown): { name: string; path: string | null; library: string }[];
+export declare function analyzeCommandText(text: unknown): { kind: "probe" | "unrelated" | "gis" | "uncertain"; libraries: string[]; binaries: { name: string; path: string | null; library: string }[]; write: boolean; python?: boolean; sql?: boolean; install?: boolean; packages?: string[] };
+export declare function isCommandTool(name: unknown): boolean;
+export declare function isNeverBlocked(name: unknown): boolean;
+export declare function evaluateCall(exec: { name?: string; arguments?: unknown; agent?: unknown } | undefined, options?: { intent?: import("./intent.js").OpenGisIntentStore; isShellTool?: (name: string) => boolean }): { decision: "allow" | "deny"; reason: string; analysis?: unknown; record?: unknown };
+export declare function createPreExecuteListener(options?: { intent?: import("./intent.js").OpenGisIntentStore; environment?: Record<string, string | undefined>; isShellTool?: (name: string) => boolean }): (exec: { name?: string; arguments?: unknown; agent?: unknown }, next: () => Promise<unknown>) => Promise<unknown>;

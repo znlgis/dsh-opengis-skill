@@ -40,6 +40,18 @@ export function renderHuman(report) {
 	for (const entry of report.danglingRefs) lines.push("  悬空引用：" + entry.from + " → " + entry.ref);
 	for (const entry of report.hashMismatch) lines.push("  哈希不符：" + entry);
 	for (const entry of report.problems) lines.push("  内部问题：" + entry);
+	// v0.7.0 fields are optional so older/partial reports still render.
+	if (report.discovery !== undefined && report.discovery !== null) {
+		const discovery = report.discovery;
+		lines.push("  工具发现：" + (discovery.checkedAt === null ? "未执行" : "已发现 " + discovery.available + " 个工具/运行时（自动发现：" + (discovery.auto ? "开" : "关") + "）"));
+	}
+	if (report.tools !== undefined && report.tools !== null) {
+		const found = Object.entries(report.tools).filter(([, tool]) => tool.found === true);
+		if (found.length > 0) lines.push("  可用工具：" + found.map(([id, tool]) => id + "(" + tool.source + (tool.root === null ? "" : "，" + tool.root) + ")").join("、"));
+	}
+	if (report.preferences !== undefined && report.preferences !== null) {
+		lines.push("  确认偏好：" + (report.preferences.file === null ? "未定位" : report.preferences.file) + "（已记住 " + report.preferences.count + " 个工具）");
+	}
 	return lines.join("\n");
 }
 

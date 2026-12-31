@@ -1,0 +1,211 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+	PREFS_BACKUP_SUFFIX,
+	PREFS_FILE,
+	PREFS_PLUGIN_DIR,
+	PREFS_SCHEMA_VERSION,
+	atomicWriteFile,
+	createPrefsStore,
+	isSensitiveEnv,
+	memoryStore,
+	normalizePrefsDocument,
+	preferencesPath,
+	rememberedTool,
+	resolveDshHome,
+	sanitizeEnv
+} from "../lib/prefs.js";
+
+function scratch(t) {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-prefs-"));
+	t.after(() => rmSync(directory, { recursive: true, force: true }));
+	return directory;
+}
+
+test("preferences live under $DSH_HOME/plugin-data/opengis-skill", () => {
+	assert.equal(resolveDshHome({ DSH_HOME: "C:/dsh-home" }, "C:/Users/x"), "C:/dsh-home");
+	assert.equal(resolveDshHome({ DSH_HOME: "   " }, "C:/Users/x"), join("C:/Users/x", ".dsh"));
+	assert.equal(resolveDshHome({}, "C:/Users/x"), join("C:/Users/x", ".dsh"));
+	assert.equal(resolveDshHome({ DSH_HOME: "" }, "C:/Users/x"), join("C:/Users/x", ".dsh"));
+	const path = preferencesPath({ environment: { DSH_HOME: "C:/dsh-home" } });
+	assert.equal(path, join("C:/dsh-home", "plugin-data", PREFS_PLUGIN_DIR, PREFS_FILE));
+	assert.equal(preferencesPath({ dataRoot: join("C:", "other") }), join(join("C:", "other"), "plugin-data", "opengis-skill", "preferences.json"));
+	assert.equal(PREFS_SCHEMA_VERSION, 1);
+	assert.equal(PREFS_BACKUP_SUFFIX, ".bak");
+});
+
+test("remembering writes atomically and reads back the normalized document", (t) => {
+	const directory = scratch(t);
+	const store = createPrefsStore({ dataRoot: directory });
+	assert.equal(store.read().tools.gdal, undefined);
+	assert.equal(store.lastError, null);
+	const result = store.remember("gdal", { root: "C:/OSGeo4W", binaries: { gdalinfo: "C:/OSGeo4W/bin/gdalinfo.exe" }, env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" } });
+	assert.equal(result.persisted, true);
+	assert.equal(result.error, null);
+	assert.deepEqual(result.rejected, []);
+	assert.ok(existsSync(store.file));
+	const doc = JSON.parse(readFileSync(store.file, "utf8"));
+	assert.equal(doc.schemaVersion, 1);
+	assert.equal(doc.source, "confirmed");
+	assert.equal(typeof doc.updatedAt, "string");
+	assert.ok(!Number.isNaN(Date.parse(doc.updatedAt)));
+	assert.deepEqual(doc.tools.gdal, { root: "C:/OSGeo4W", binaries: { gdalinfo: "C:/OSGeo4W/bin/gdalinfo.exe" }, env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" } });
+	// Second remember merges into the same entry.
+	store.remember("gdal", { root: "D:/OSGeo4W" });
+	assert.equal(store.read().tools.gdal.root, "D:/OSGeo4W");
+	assert.equal(store.read().tools.gdal.binaries.gdalinfo, "C:/OSGeo4W/bin/gdalinfo.exe");
+	// An invalid library id is refused.
+	assert.equal(store.remember("", { root: "x" }).persisted, false);
+	// Empty entries are a no-op write.
+	const empty = store.remember("qgis", {});
+	assert.equal(empty.persisted, true);
+	assert.equal(store.read().tools.qgis, undefined);
+	// Clearing works.
+	store.clear();
+	assert.deepEqual(store.read().tools, {});
+	assert.equal(rememberedTool(store, "gdal"), undefined);
+	store.remember("gdal", { root: "C:/OSGeo4W" });
+	assert.deepEqual(rememberedTool(store, "gdal"), { root: "C:/OSGeo4W" });
+	assert.equal(rememberedTool(undefined, "gdal"), undefined);
+});
+
+test("a corrupt preferences file is ignored and backed up", (t) => {
+	const directory = scratch(t);
+	const store = createPrefsStore({ dataRoot: directory });
+	assert.equal(store.remember("gdal", { root: "C:/OSGeo4W" }).persisted, true);
+	writeFileSync(store.file, "{broken json", "utf8");
+	const doc = store.read();
+	assert.deepEqual(doc.tools, {});
+	assert.match(store.lastError, /corrupt preferences file backed up/u);
+	assert.equal(existsSync(store.file + PREFS_BACKUP_SUFFIX), true);
+	assert.equal(readFileSync(store.file + PREFS_BACKUP_SUFFIX, "utf8"), "{broken json");
+	// Wrong shape is also backed up.
+	writeFileSync(store.file, JSON.stringify({ schemaVersion: 99, tools: {} }), "utf8");
+	const second = store.read();
+	assert.deepEqual(second.tools, {});
+	assert.match(store.lastError, /unsupported shape/u);
+});
+
+test("an unwritable preferences path degrades to memory instead of failing", (t) => {
+	const directory = scratch(t);
+	const io = {
+		writeFileSync() {
+			throw Object.assign(new Error("access denied"), { code: "EACCES" });
+		},
+		renameSync() {},
+		unlinkSync() {},
+		mkdirSync() {}
+	};
+	const store = createPrefsStore({ dataRoot: join(directory, "ro"), io });
+	const result = store.remember("qgis", { root: "C:/QGIS", env: { QT_QPA_PLATFORM: "offscreen" } });
+	assert.equal(result.persisted, false);
+	assert.match(result.error, /EACCES/u);
+	assert.equal(store.read().tools.qgis.root, "C:/QGIS");
+	// A second write keeps using the in-memory fallback without touching disk again.
+	const again = store.remember("qgis", { root: "D:/QGIS" });
+	assert.equal(again.persisted, false);
+	assert.equal(store.read().tools.qgis.root, "D:/QGIS");
+	const memory = memoryStore({ memory: true });
+	assert.equal(memory.read().tools && Object.keys(memory.read().tools).length, 0);
+	assert.equal(memory.write({ schemaVersion: 1, tools: { gdal: { root: "x" } } }).persisted, false);
+	assert.equal(memory.read().tools.gdal.root, "x");
+	const disabled = createPrefsStore({ dataRoot: directory, memory: true });
+	assert.equal(disabled.file, undefined);
+	assert.equal(disabled.remember("gdal", { root: "C:/OSGeo4W" }).persisted, false);
+	assert.equal(disabled.read().tools.gdal.root, "C:/OSGeo4W");
+});
+
+test("sensitive environment entries are rejected, never persisted", (t) => {
+	const directory = scratch(t);
+	assert.equal(isSensitiveEnv("MY_TOKEN", "abc"), true);
+	assert.equal(isSensitiveEnv("password", "x"), true);
+	assert.equal(isSensitiveEnv("AUTH_FILE", "x"), true);
+	assert.equal(isSensitiveEnv("SOME_VAR", "Bearer abc"), true);
+	assert.equal(isSensitiveEnv("SOME_VAR", "password=123"), true);
+	assert.equal(isSensitiveEnv("GDAL_DATA", "C:/OSGeo4W/share/gdal"), false);
+	assert.equal(isSensitiveEnv("PATH", "C:/a;D:/b"), false);
+	assert.equal(isSensitiveEnv(1, "x"), true);
+	const cleaned = sanitizeEnv({ GDAL_DATA: "C:/gdal", API_KEY: "secret", PATH: "C:/OSGeo4W/bin", TOKEN: "t", "BAD NAME": "x", NUM: 1 });
+	assert.deepEqual(cleaned.env, { GDAL_DATA: "C:/gdal", PATH: "C:/OSGeo4W/bin" });
+	assert.deepEqual(cleaned.rejected, ["API_KEY", "TOKEN", "BAD NAME", "NUM"]);
+	assert.deepEqual(sanitizeEnv(null), { env: {}, rejected: [] });
+	const store = createPrefsStore({ dataRoot: directory });
+	const result = store.remember("gdal", { root: "C:/OSGeo4W", env: { GDAL_DATA: "C:/OSGeo4W/share/gdal", MY_SECRET: "hunter2" } });
+	assert.equal(result.persisted, true);
+	assert.deepEqual(result.rejected, ["MY_SECRET"]);
+	const text = readFileSync(store.file, "utf8");
+	assert.equal(text.includes("hunter2"), false, "secret values must never reach the preferences file");
+	assert.equal(text.includes("MY_SECRET"), false);
+});
+
+test("preference documents normalize partially malformed shapes", () => {
+	assert.equal(normalizePrefsDocument(null), undefined);
+	assert.equal(normalizePrefsDocument([]), undefined);
+	assert.equal(normalizePrefsDocument({ schemaVersion: 2, tools: {} }), undefined);
+	assert.equal(normalizePrefsDocument({ schemaVersion: 1, tools: [] }), undefined);
+	const doc = normalizePrefsDocument({
+		schemaVersion: 1,
+		updatedAt: 7,
+		tools: {
+			gdal: { root: "C:/OSGeo4W", binaries: { gdalinfo: "C:/a.exe", bad: 1 }, env: { GDAL_DATA: "C:/gdal", TOKEN: "x" } },
+			qgis: null,
+			empty: {},
+			pdal: { binaries: {}, env: {}, root: "" }
+		}
+	});
+	assert.deepEqual(doc.tools.gdal, { root: "C:/OSGeo4W", binaries: { gdalinfo: "C:/a.exe" }, env: { GDAL_DATA: "C:/gdal" } });
+	assert.equal(Object.hasOwn(doc.tools, "qgis"), false);
+	assert.equal(Object.hasOwn(doc.tools, "empty"), false);
+	assert.equal(Object.hasOwn(doc.tools, "pdal"), false);
+	assert.equal(doc.updatedAt, new Date(0).toISOString());
+	assert.equal(doc.source, "confirmed");
+});
+
+test("atomicWriteFile cleans up its temp file on failure", (t) => {
+	const directory = scratch(t);
+	const target = join(directory, "nested", "prefs.json");
+	atomicWriteFile(target, "hello\n");
+	assert.equal(readFileSync(target, "utf8"), "hello\n");
+	let removed;
+	const failing = {
+		mkdirSync() {},
+		writeFileSync(path) {
+			writeFileSync(path, "x");
+		},
+		renameSync() {
+			throw Object.assign(new Error("rename failed"), { code: "EXDEV" });
+		},
+		unlinkSync(path) {
+			removed = path;
+			rmSync(path, { force: true });
+		}
+	};
+	assert.throws(() => atomicWriteFile(join(directory, "target.json"), "data", failing), /rename failed/u);
+	assert.ok(removed !== undefined && removed.endsWith(".tmp"), "the temp file must be removed on failure");
+	// Even if cleanup fails the original error surfaces.
+	const cleanupFails = { ...failing, unlinkSync() { throw new Error("cannot unlink"); } };
+	assert.throws(() => atomicWriteFile(join(directory, "target.json"), "data", cleanupFails), /rename failed/u);
+	// Directory creation failure surfaces too.
+	const mkdirFails = { mkdirSync() { throw Object.assign(new Error("no dir"), { code: "EACCES" }); } };
+	assert.throws(() => atomicWriteFile(join(directory, "missing", "prefs.json"), "x", mkdirFails), /no dir/u);
+});
+
+test("an unreadable preferences file degrades to empty without throwing", (t) => {
+	const directory = scratch(t);
+	mkdirSync(join(directory, "plugin-data", "opengis-skill"), { recursive: true });
+	const existing = createPrefsStore({ dataRoot: directory });
+	writeFileSync(existing.file, JSON.stringify({ schemaVersion: 1, tools: { gdal: { root: "C:/OSGeo4W" } } }), "utf8");
+	const store = createPrefsStore({ dataRoot: directory, io: { readFileSync() { throw Object.assign(new Error("denied"), { code: "EACCES" }); } } });
+	assert.deepEqual(store.read().tools, {});
+	assert.match(store.lastError, /EACCES/u);
+	// Corrupt backup failing also degrades.
+	const directory2 = scratch(t);
+	const store2 = createPrefsStore({ dataRoot: directory2 });
+	assert.equal(store2.remember("gdal", { root: "C:/OSGeo4W" }).persisted, true);
+	writeFileSync(store2.file, "{bad", "utf8");
+	const store3 = createPrefsStore({ dataRoot: directory2, io: { renameSync() { throw new Error("rename denied"); }, unlinkSync() { throw new Error("unlink denied"); } } });
+	assert.deepEqual(store3.read().tools, {});
+});

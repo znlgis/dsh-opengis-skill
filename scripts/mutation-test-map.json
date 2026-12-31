@@ -73,5 +73,33 @@
   ],
   "scripts/check-core.mjs": [
     "test/check-core.test.mjs"
+  ],
+  "lib/recipes.js": [
+    "test/recipes.test.mjs"
+  ],
+  "lib/config.js": [
+    "test/config.test.mjs"
+  ],
+  "lib/prefs.js": [
+    "test/prefs.test.mjs"
+  ],
+  "lib/probe.js": [
+    "test/probe.test.mjs"
+  ],
+  "lib/advisor.js": [
+    "test/advisor.test.mjs"
+  ],
+  "lib/intent.js": [
+    "test/intent.test.mjs"
+  ],
+  "lib/confirm.js": [
+    "test/confirm.test.mjs"
+  ],
+  "lib/policy.js": [
+    "test/policy.test.mjs"
+  ],
+  "lib/tool.js": [
+    "test/tool.test.mjs",
+    "test/toolkit.test.mjs"
   ]
 }

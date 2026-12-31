@@ -1,0 +1,236 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { DECISION_STATUS, confirmedNext, decide, directNext, parseUsageFromTask, planUsage, resolveDesignatedLibrary } from "../lib/advisor.js";
+import { normalizeConfig } from "../lib/config.js";
+import { extractCapabilities } from "../lib/recipes.js";
+
+const config = normalizeConfig({ tools: {}, prefer: [] });
+const snapshot = {
+	checkedAt: "2026-12-31T00:00:00.000Z",
+	tools: {
+		gdal: {
+			id: "gdal",
+			found: true,
+			source: "config",
+			root: "C:/OSGeo4W",
+			binaries: {
+				gdalinfo: { path: "C:/OSGeo4W/bin/gdalinfo.exe", version: "3.13.4" },
+				ogr2ogr: { path: "C:/OSGeo4W/bin/ogr2ogr.exe", version: "3.13.4" },
+				gdalwarp: { path: "C:/OSGeo4W/bin/gdalwarp.exe", version: "3.13.4" }
+			},
+			env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" },
+			checked: ["config"],
+			error: null
+		},
+		qgis: { id: "qgis", found: false, source: "missing", root: null, binaries: {}, env: {}, checked: ["PATH", "python-import"], error: null },
+		geopandas: { id: "geopandas", found: true, source: "python-import", root: null, binaries: {}, python: { interpreter: "python", module: "geopandas", version: "1.2.1" }, env: {}, checked: ["python-import"], error: null },
+		shapely: { id: "shapely", found: true, source: "python-import", root: null, binaries: {}, python: { interpreter: "python", module: "shapely", version: "2.2.0" }, env: {}, checked: ["python-import"], error: null }
+	}
+};
+
+test("decision status constants are the exact protocol strings", () => {
+	assert.deepEqual({ ...DECISION_STATUS }, { CONFIRM: "needs-confirmation", DIRECT: "direct", INPUT: "needs-input" });
+});
+
+test("G1 with no library named scores capability fit and availability", () => {
+	const decision = decide({ task: "把这个 Shapefile 转成 GeoPackage", config, snapshot });
+	assert.equal(decision.status, "needs-confirmation");
+	assert.equal(decision.needsConfirmation, true);
+	assert.equal(decision.canDirect, false);
+	assert.equal(decision.selected.library, "gdal");
+	assert.equal(decision.selected.skill, "gdal");
+	assert.equal(decision.selected.mode, "cli");
+	assert.equal(decision.selected.usage, "ogr2ogr -f GPKG out.gpkg in.shp");
+	assert.equal(decision.selected.binaries.ogr2ogr, "C:/OSGeo4W/bin/ogr2ogr.exe");
+	assert.ok(decision.selected.why.some((line) => line.includes("vector-convert")));
+	assert.ok(decision.alternatives.length >= 1 && decision.alternatives.length <= 2);
+	assert.ok(decision.alternatives.every((alt) => alt.library !== "gdal"), "alternatives must be other libraries");
+	assert.ok(decision.alternatives.some((alt) => alt.library === "geopandas" && alt.found === true));
+	assert.deepEqual(decision.blockers, []);
+});
+
+test("G2 locks the designated library and never promotes another library to primary", () => {
+	const decision = decide({ task: "用 GDAL 把这个转 GeoPackage", config, snapshot });
+	assert.equal(decision.status, "needs-confirmation");
+	assert.equal(decision.selected.library, "gdal");
+	assert.equal(decision.selected.skill, "gdal");
+	assert.equal(decision.selected.usage, "ogr2ogr -f GPKG out.gpkg in.shp");
+	assert.equal(decision.request.library, "gdal");
+	assert.ok(decision.alternatives.every((alt) => alt.library !== "gdal"));
+	const explicit = decide({ task: "做缓冲区", library: "QGIS", config, snapshot });
+	assert.equal(explicit.selected.library, "qgis");
+	assert.equal(explicit.selected.skill, "qgis-process");
+	assert.equal(explicit.status, "needs-confirmation");
+	assert.ok(explicit.request.library !== null);
+});
+
+test("G3 keeps the designated usage verbatim and goes direct when clean", () => {
+	const decision = decide({ task: "用 gdalwarp -t_srs EPSG:3857 把 in.tif 重投影", config, snapshot });
+	assert.equal(decision.status, "direct");
+	assert.equal(decision.canDirect, true);
+	assert.equal(decision.selected.library, "gdal");
+	assert.equal(decision.selected.skill, "gdal");
+	assert.equal(decision.selected.usage, "gdalwarp -t_srs EPSG:3857");
+	assert.equal(decision.request.usage, "gdalwarp -t_srs EPSG:3857");
+	assert.ok(directNext(decision.selected).includes("gdalwarp -t_srs EPSG:3857"));
+	assert.ok(directNext({ ...decision.selected, binaries: {} }).length > 0);
+	assert.ok(confirmedNext(decision.selected, true).includes("已记住"));
+	assert.ok(confirmedNext(decision.selected, false).includes("GDAL_DATA"));
+	assert.ok(confirmedNext({ ...decision.selected, binaries: {}, env: {}, mode: "python", python: { interpreter: "py" } }, false).includes("py"));
+	assert.ok(confirmedNext({ ...decision.selected, binaries: {}, env: {}, mode: "node" }, false).length > 0);
+	const explicit = decide({ task: "转换", library: "gdal", usage: "ogr2ogr -f GPKG out.gpkg in.shp", config, snapshot });
+	assert.equal(explicit.status, "direct");
+	assert.equal(explicit.selected.usage, "ogr2ogr -f GPKG out.gpkg in.shp");
+});
+
+test("G3 risky usage asks for confirmation instead of going direct", () => {
+	const risky = decide({ task: "用 gdalwarp -overwrite -t_srs EPSG:3857 覆盖 in.tif", config, snapshot });
+	assert.equal(risky.status, "needs-confirmation");
+	assert.equal(risky.canDirect, false);
+	assert.ok(risky.risks.length > 0);
+	const rm = decide({ task: "用 gdalwarp 覆盖", library: "gdal", usage: "rm -rf out.tif && gdalwarp in.tif out.tif", config, snapshot });
+	assert.equal(rm.status, "needs-confirmation");
+	assert.ok(rm.risks.length > 0);
+	const drop = decide({ task: "清理", library: "gdal", usage: "psql -c 'DROP TABLE roads'", config, snapshot });
+	assert.equal(drop.status, "needs-confirmation");
+	assert.ok(drop.risks.some((risk) => risk.includes("破坏性")));
+});
+
+test("G4 reports missing items with checked locations and never switches silently", () => {
+	const decision = decide({ task: "用 QGIS 做缓冲区", config, snapshot });
+	assert.equal(decision.status, "needs-confirmation");
+	assert.equal(decision.selected.library, "qgis");
+	assert.equal(decision.selected.skill, "qgis-process");
+	assert.equal(decision.missing.length, 1);
+	assert.equal(decision.missing[0].library, "qgis");
+	assert.deepEqual(decision.missing[0].checked, ["PATH", "python-import"]);
+	assert.ok(decision.missing[0].installHint.length > 0);
+	assert.ok(decision.blockers.some((blocker) => blocker.includes("QGIS") && blocker.includes("PATH")));
+	assert.ok(decision.alternatives.every((alt) => alt.library !== "qgis"));
+});
+
+test("a version below the recipe minimum is a blocker", () => {
+	const old = { ...snapshot, tools: { ...snapshot.tools, gdal: { ...snapshot.tools.gdal, binaries: { gdalinfo: { path: "C:/x/gdalinfo.exe", version: "2.4.0" } } } } };
+	const decision = decide({ task: "转换格式", library: "gdal", config, snapshot: old });
+	assert.equal(decision.status, "needs-confirmation");
+	assert.ok(decision.blockers.some((blocker) => blocker.includes("2.4.0") && blocker.includes("3.0")));
+	const direct = decide({ task: "用 gdalwarp -t_srs EPSG:3857 把 in.tif 重投影", config, snapshot: old });
+	assert.equal(direct.status, "needs-confirmation");
+	assert.ok(direct.blockers.length > 0);
+});
+
+test("a usage binary outside the locked library is a blocker", () => {
+	const decision = decide({ task: "重投影", library: "qgis", usage: "gdalwarp -t_srs EPSG:3857 in.tif out.tif", config, snapshot });
+	assert.equal(decision.status, "needs-confirmation");
+	assert.ok(decision.blockers.some((blocker) => blocker.includes("gdalwarp") && blocker.includes("不属于")));
+	const unknownBinary = decide({ task: "转换", library: "gdal", usage: "ogr2ogr -f GPKG out.gpkg in.shp", config, snapshot });
+	assert.equal(unknownBinary.status, "direct");
+});
+
+test("missing task or unknown/ambiguous library asks for input", () => {
+	const empty = decide({ task: "", config, snapshot });
+	assert.equal(empty.status, DECISION_STATUS.INPUT);
+	assert.equal(empty.selected, null);
+	assert.match(empty.blockers[0], /缺少任务描述/u);
+	const unknown = decide({ task: "转换", library: "not-a-lib", config, snapshot });
+	assert.equal(unknown.status, DECISION_STATUS.INPUT);
+	assert.equal(unknown.missing[0].library, "not-a-lib");
+	assert.ok(unknown.missing[0].available.includes("gdal"));
+	assert.match(unknown.blockers[0], /未知的库/u);
+	const ambiguous = decide({ task: "GDAL 或 QGIS 哪个更合适", config, snapshot });
+	assert.equal(ambiguous.status, DECISION_STATUS.INPUT);
+	assert.ok(ambiguous.blockers[0].includes("多个库"));
+	const noMatch = decide({ task: "今天天气不错", config, snapshot, visibleSkills: [] });
+	assert.equal(noMatch.status, DECISION_STATUS.INPUT);
+	assert.ok(noMatch.blockers[0].includes("没有匹配到可用的技能配方"));
+	// Without any other recipe, the locked library's recipe is the only option.
+	const onlyGdal = decide({ task: "用 QGIS 做缓冲区", config: normalizeConfig({ skills: ["gdal"] }), snapshot: { tools: { gdal: snapshot.tools.gdal } }, visibleSkills: ["gdal"] });
+	assert.equal(onlyGdal.status, "needs-confirmation");
+	assert.equal(onlyGdal.selected.library, "qgis");
+	assert.equal(onlyGdal.selected.skill, "qgis-process");
+	assert.equal(onlyGdal.missing[0].library, "qgis");
+	// The designated library stays the primary even when the catalog is trimmed; its missing flow explains the gap.
+	const croppedOut = decide({ task: "用 QGIS 做缓冲区", config: normalizeConfig({ skills: ["gdal"] }), snapshot: { tools: { gdal: snapshot.tools.gdal } }, visibleSkills: ["shapely", "geopandas"] });
+	assert.equal(croppedOut.selected.library, "qgis");
+	assert.equal(croppedOut.missing[0].library, "qgis");
+});
+
+test("configuration precedence and user preference influence G1 scoring", () => {
+	const preferQgis = normalizeConfig({ prefer: ["qgis"], tools: { qgis: { root: "C:/QGIS" } } });
+	const qgisFound = { ...snapshot, tools: { ...snapshot.tools, qgis: { ...snapshot.tools.qgis, found: true, source: "config", binaries: { qgis_process: { path: "C:/QGIS/bin/qgis_process.exe", version: "3.44" } } } } };
+	const decision = decide({ task: "做缓冲区", config: preferQgis, snapshot: qgisFound });
+	assert.equal(decision.selected.library, "qgis");
+	assert.ok(decision.selected.why.some((line) => line.includes("静态配置")));
+	const g1Preferred = decide({ task: "做缓冲区", config: normalizeConfig({ prefer: ["qgis"] }), snapshot: qgisFound });
+	assert.equal(g1Preferred.selected.library, "qgis");
+	assert.ok(g1Preferred.selected.why.some((line) => line.includes("配置") || line.includes("路径")));
+	const configuredButMissing = decide({ task: "用 GDAL 转换", config: normalizeConfig({ tools: { gdal: { root: "Z:/missing" } } }), snapshot: { tools: { gdal: { found: false, source: "missing", binaries: {}, checked: ["config", "Z:/missing/bin"] } } } });
+	assert.ok(configuredButMissing.blockers[0].includes("静态配置") && configuredButMissing.blockers[0].includes("不存在"));
+	const pathFound = { ...snapshot, tools: { ...snapshot.tools, gdal: { ...snapshot.tools.gdal, source: "path" } } };
+	const fallback = decide({ task: "转换", library: "gdal", config: normalizeConfig({ tools: { gdal: { root: "Z:/missing" } } }), snapshot: pathFound });
+	assert.ok(fallback.blockers.some((blocker) => blocker.includes("实际回退到")));
+});
+
+test("planUsage picks python/node/service/meta modes and explicit usage mode detection", () => {
+	const py = decide({ task: "计算缓冲区", config, snapshot });
+	assert.equal(py.selected.library, "shapely");
+	assert.equal(py.selected.mode, "python");
+	assert.ok(py.selected.usage.includes("python -c"));
+	assert.ok(py.selected.python !== undefined);
+	assert.equal(py.selected.python.module, "shapely");
+	const pyDecision = decide({ task: "用 shapely 计算缓冲区", library: "shapely", config, snapshot });
+	assert.equal(pyDecision.selected.mode, "python");
+	assert.ok(pyDecision.selected.usage.includes("buffer"));
+	const explicitPy = planUsage({ pythonModules: ["x"], binaries: [], kind: "python", usage: {}, defaultUsage: "d" }, [], snapshot.tools.geopandas, "python wrangle.py");
+	assert.equal(explicitPy.mode, "python");
+	const node = planUsage({ pythonModules: [], nodeModules: ["leaflet"], binaries: [], kind: "node", usage: {}, defaultUsage: "npm run dev" }, [], { source: "node-dep" }, null);
+	assert.equal(node.mode, "node");
+	assert.equal(planUsage({ pythonModules: [], nodeModules: [], binaries: ["x"], kind: "cli", usage: {}, defaultUsage: "x --version" }, [], {}, "x run").mode, "cli");
+	assert.equal(planUsage({ pythonModules: [], nodeModules: [], binaries: [], kind: "service", usage: {}, defaultUsage: "docker compose up" }, [], {}, null).mode, "service");
+	const nodeDecision = decide({ task: "做 Web 地图", config, snapshot: { tools: { "maplibre-gl-js": { found: true, source: "node-dep", binaries: {}, node: { module: "maplibre-gl", version: "6.17.0" }, checked: [] } } } });
+	assert.equal(nodeDecision.selected.library, "maplibre-gl-js");
+	assert.equal(nodeDecision.selected.mode, "node");
+	assert.equal(nodeDecision.selected.node.module, "maplibre-gl");
+	const meta = decide({ task: "全流程方案", library: "opengis-all", config, snapshot: { tools: { "opengis-all": { found: true, source: "skill", binaries: {}, checked: [] } } } });
+	assert.equal(meta.selected.library, "opengis-all");
+	assert.equal(meta.status, "needs-confirmation");
+});
+
+test("explicit usage parsing and designated library resolution", () => {
+	assert.equal(parseUsageFromTask("用 gdalwarp -t_srs EPSG:3857 把 in.tif 重投影"), "gdalwarp -t_srs EPSG:3857");
+	assert.equal(parseUsageFromTask("用 `ogr2ogr -f GPKG out.gpkg in.shp` 转换"), "ogr2ogr -f GPKG out.gpkg in.shp");
+	assert.equal(parseUsageFromTask("用 gdalinfo --version 看看"), null);
+	assert.equal(parseUsageFromTask("用 ogrinfo -so in.gpkg layer 看看"), "ogrinfo -so in.gpkg layer");
+	assert.equal(parseUsageFromTask("用 ogrinfo --version 看看"), null);
+	assert.equal(parseUsageFromTask("用 gdalinfo --help 看看"), null);
+	assert.equal(parseUsageFromTask("普通的任务"), null);
+	assert.equal(parseUsageFromTask(""), null);
+	assert.equal(parseUsageFromTask("用 \u0060gdalinfo --version\u0060 看看"), null);
+	assert.equal(parseUsageFromTask("用 \u0060python -c import os\u0060 执行"), null);
+	assert.equal(parseUsageFromTask("用 /usr/bin/gdalwarp -t_srs EPSG:3857 in.tif out.tif"), "gdalwarp -t_srs EPSG:3857 in.tif out.tif");
+	assert.equal(parseUsageFromTask("用 `/usr/bin/gdalwarp -t_srs EPSG:3857 in.tif out.tif`"), "/usr/bin/gdalwarp -t_srs EPSG:3857 in.tif out.tif");
+	assert.equal(resolveDesignatedLibrary("用 GDAL 转换", null).library, "gdal");
+	assert.equal(resolveDesignatedLibrary("转换", "ogr2ogr").library, "gdal");
+	assert.equal(resolveDesignatedLibrary("转换", "bogus").unknown, "bogus");
+	assert.deepEqual(resolveDesignatedLibrary("转换", null), { library: null, source: "none", unknown: null, ambiguous: false, candidates: [] });
+	assert.equal(resolveDesignatedLibrary("GDAL 或 QGIS 都行", null).ambiguous, true);
+	assert.equal(resolveDesignatedLibrary("gd 和 gdal", null).library, "gdal");
+	const ambiguousMention = decide({ task: "用 GDAL 或者用 QGIS 转换", config, snapshot });
+	assert.equal(ambiguousMention.status, "needs-confirmation");
+	assert.equal(ambiguousMention.selected.library, "gdal");
+	assert.ok(ambiguousMention.blockers.some((blocker) => blocker.includes("多个库")));
+	// A direct usage without any library designation is still not direct.
+	const implicit = decide({ task: "用 shapely 计算缓冲区", config, snapshot });
+	assert.equal(implicit.selected.library, "shapely");
+	assert.equal(implicit.canDirect, false);
+	assert.deepEqual(extractCapabilities("重投影"), ["reproject"]);
+});
+
+test("a direct plan with explicit library/usage uses the usage binary's skill", () => {
+	const decision = decide({ task: "转换", library: "gdal", usage: "ogr2ogr -f GPKG out.gpkg in.shp", config, snapshot });
+	assert.equal(decision.selected.skill, "gdal");
+	assert.equal(decision.status, "direct");
+	const api = decide({ task: "写脚本", library: "gdal", usage: "python -c 'from osgeo import gdal'", config, snapshot: { tools: { gdal: { ...snapshot.tools.gdal, source: "path", binaries: {} } } } });
+	assert.equal(api.selected.library, "gdal");
+	assert.equal(api.status, "needs-confirmation");
+});

@@ -83,7 +83,14 @@ export interface OpenGisSkillProvider {
 	get(candidate: Pick<OpenGisSkillCandidate, "name">, options?: OpenGisSkillLookupOptions): Promise<OpenGisSkillDefinition | undefined>;
 }
 
-/** Plugin config: trim the bundled catalog without editing the package. */
+/** One tool's explicit config: root directory, executable paths and env. */
+export interface OpenGisToolConfig {
+	root?: string;
+	binaries?: Record<string, string>;
+	env?: Record<string, string>;
+}
+
+/** Plugin config: trim the bundled catalog and configure v0.7.0 tool discovery. */
 export interface OpenGisSkillConfig {
 	/** Scenario preset ("web", "server", "data" or "all"); unions with "groups". */
 	scenario?: string;
@@ -93,6 +100,14 @@ export interface OpenGisSkillConfig {
 	skills?: string[];
 	/** Skill deny list, applied last. */
 	exclude?: string[];
+	/** Explicit per-library paths/roots/env; unknown tool ids are rejected at load. */
+	tools?: Record<string, OpenGisToolConfig>;
+	/** Local discovery policy: auto, extraPaths, probeTimeoutMs (default 3000), cacheTtlMs (default 300000). */
+	discovery?: { auto?: boolean; extraPaths?: string[]; probeTimeoutMs?: number; cacheTtlMs?: number };
+	/** Preferred library order used as a tie-breaker by opengis_decide. */
+	prefer?: string[];
+	/** Whether the confirmation card offers to remember the chosen paths (default enabled). */
+	remember?: { enabled?: boolean };
 }
 
 /** Options accepted by the testable provider factory. */
@@ -166,6 +181,18 @@ export interface OpenGisDiagnosis {
 	healthy: boolean;
 	/** Internal failures that do not fit the contract fields. */
 	problems: string[];
+	/** v0.7.0: per-library discovery results (found, source, root, binaries, python, node, env, checked). */
+	tools: Record<string, { found: boolean; source: string; root: string | null; binaries: Record<string, { path: string; version: string | null }>; python: unknown; node: unknown; env: Record<string, string>; checked: string[]; error: string | null }>;
+	/** v0.7.0: discovery summary (checkedAt, auto, extraPaths, probeTimeoutMs, cacheTtlMs, available, sources). */
+	discovery: Record<string, unknown>;
+	/** v0.7.0: normalized tools/discovery/prefer/remember config plus any config error. */
+	config: Record<string, unknown>;
+	/** v0.7.0: preferences file location, existence, read error and remembered tools (read-only). */
+	preferences: { file: string | null; exists: boolean; error: string | null; tools: Record<string, OpenGisToolConfig>; count: number };
+	/** v0.7.0: recipe coverage check against the catalog. */
+	recipes: { skills: number; problems: string[] };
+	/** v0.7.0: compact environment evidence per library. */
+	environment: Record<string, unknown>;
 }
 
 /** Options accepted by diagnose(), used by the tests to point at a fixture tree. */
@@ -178,12 +205,46 @@ export interface OpenGisDiagnoseOptions {
 	manifestFile?: string;
 	/** Absolute package.json; defaults to the packaged one. */
 	packageFile?: string;
-	/** Plugin config that decides "visible". */
+	/** Plugin config that decides "visible" and which tool paths are configured. */
 	config?: OpenGisSkillConfig;
+	/** Prebaked discovery snapshot; skips the read-only probe. */
+	discovery?: import("./probe.js").OpenGisDiscoverySnapshot;
+	/** Set false to skip tool discovery in diagnostics. */
+	discover?: boolean;
+	/** Workspace directory for Node dependency probing. */
+	cwd?: string;
+	/** Home directory override for discovery. */
+	home?: string;
+	/** DSH home override for the preferences path and data root. */
+	dataRoot?: string;
+	/** Explicit preferences file path. */
+	prefsFile?: string;
+	/** Clock override for discovery timestamps. */
+	now?: () => number;
+	/** Injectable fs operations for discovery fixtures. */
+	io?: Record<string, unknown>;
+	/** Injectable subprocess runner for discovery fixtures. */
+	run?: (executable: string, args: string[], options: Record<string, unknown>) => Record<string, unknown>;
 }
 
 /** Produce the read-only diagnostic snapshot; never throws and never writes. */
 export declare function diagnose(options?: OpenGisDiagnoseOptions): OpenGisDiagnosis;
 
-/** Register the bundled provider on "ctx.skills"; called by the Cordis loader. */
-export declare function apply(ctx: { skills: { registerProvider(create: (control?: { signal?: AbortSignal }) => OpenGisSkillProvider): () => void } }, config?: OpenGisSkillConfig): void;
+/** Host context accepted by apply(); all v0.7.0 services are optional. */
+export interface OpenGisHostContext {
+	skills: { registerProvider(create: (control?: { signal?: AbortSignal }) => OpenGisSkillProvider): () => void };
+	/** Optional Cordis service injection; used to register the tool and guard once "tools" exists. */
+	inject?: (deps: readonly string[], callback: (ctx: OpenGisHostContext) => void) => unknown;
+	/** Optional tool registry; when present without inject, the toolkit is registered directly. */
+	tools?: { register(tool: unknown): () => void };
+	/** Optional event bus registration for "tools/pre-execute". */
+	on?: (event: string, listener: (...args: unknown[]) => unknown) => () => void;
+	/** Optional service lookup for userQuestions. */
+	get?: (name: string) => unknown;
+}
+
+/** Register the bundled provider on "ctx.skills" and, when "tools" is available, opengis_decide + the guard; called by the Cordis loader. */
+export declare function apply(ctx: OpenGisHostContext, config?: OpenGisSkillConfig): void;
+
+/** Register the opengis_decide tool and the tools/pre-execute guard on one ctx with "tools"; returns a disposer. */
+export declare function registerToolkit(ctx: Pick<OpenGisHostContext, "tools" | "on" | "get">, normalized: import("./config.js").OpenGisNormalizedConfig): (() => void) | undefined;

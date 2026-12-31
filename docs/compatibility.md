@@ -7,20 +7,20 @@
 
 | 项 | 值 |
 | --- | --- |
-| 生成时间 | 2026-12-27T02:16:34.016Z（UTC） |
-| 包版本 | `0.6.2` |
+| 生成时间 | 2026-12-31T07:47:20.000Z（UTC） |
+| 包版本 | `0.7.0` |
 | 报告脚本版本 | 1（`scripts/compat-report.mjs`） |
 | Node | v26.15.1 |
 | 平台 | win32 x64 |
-| 本机 DSH 版本探测 | `0.4.0-rc.1` |
+| 本机 DSH 版本探测 | `0.4.0-rc.2` |
 
 ## 证据
 
 | 测试文件 | 说明 | 命令 | 退出码 | 通过 | 失败 | 跳过 | 耗时 | 判定 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `test/dsh-contract.test.mjs` | skill 注册表契约回归 | `node --test --test-reporter=tap test/dsh-contract.test.mjs` | 0 | 8 | 0 | 0 | 142 ms | pass |
-| `test/dsh-integration.test.mjs` | 真实 DSH 注册表集成 | `node --test --test-reporter=tap test/dsh-integration.test.mjs` | 0 | 1 | 0 | 0 | 258 ms | pass |
-| `test/dsh-engines-range.test.mjs` | 版本区间守卫（engines.dsh） | `node --test --test-reporter=tap test/dsh-engines-range.test.mjs` | 0 | 1 | 0 | 0 | 251 ms | pass |
+| `test/dsh-contract.test.mjs` | skill 注册表契约回归 | `node --test --test-reporter=tap test/dsh-contract.test.mjs` | 0 | 8 | 0 | 0 | 757 ms | pass |
+| `test/dsh-integration.test.mjs` | 真实 DSH 注册表集成 | `node --test --test-reporter=tap test/dsh-integration.test.mjs` | 0 | 1 | 0 | 0 | 1176 ms | pass |
+| `test/dsh-engines-range.test.mjs` | 版本区间守卫（engines.dsh） | `node --test --test-reporter=tap test/dsh-engines-range.test.mjs` | 0 | 1 | 0 | 0 | 1573 ms | pass |
 
 ## 判定口径
 

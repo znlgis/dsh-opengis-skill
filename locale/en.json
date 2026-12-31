@@ -2,6 +2,6 @@
   "meta": {
     "detail": "docs/DETAIL.md",
     "title": "OpenGIS Skills",
-    "description": "45 GIS skills from opengis-skills (GDAL, QGIS, GeoServer, PostGIS, DuckDB Spatial, JTS, GEOS, CesiumJS, OpenLayers, MapLibre, OpenDroneMap, STAC/COG and more) loaded on demand, each extended with a DeepSeek Harness execution layer: tool mapping, background jobs, artifact verification and consent gates."
+    "description": "45 GIS skills from opengis-skills (GDAL, QGIS, GeoServer, PostGIS, DuckDB Spatial, JTS, GEOS, CesiumJS, OpenLayers, MapLibre, OpenDroneMap, STAC/COG and more) loaded on demand, each extended with a DeepSeek Harness execution layer: tool mapping, background jobs, artifact verification and consent gates. Adds opengis_decide for autonomous selection, local tool discovery, confirmation cards, a session confirmed-plan record and a pre-execute guard."
   }
 }

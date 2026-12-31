@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-31
+
+### Added — GIS 任务执行入口（自主选型 + 本机工具发现/配置 + 确认 + 预执行守卫）
+
+- **`opengis_decide` 工具**（`lib/tool.js`）：按任务能力、用户显式指定的库/用法与本机工具发现结果，给出主选方案、备选方案、绝对可执行路径、子进程 env 与用法要点。支持四种情形：未指定库（G1，给出主选+备选并请用户确认）、指定库未指定用法（G2，锁定该库并按环境决定用法后确认）、指定库和用法（G3，用法原样保留，无阻塞/风险时直通 `direct`）、指定库不可用（G4，不静默换库，列出缺失项与已检查位置，卡片给出“填写已有安装路径 / 安装后重试 / 改用其他库 / 取消”）。`inspect: true` 返回只读发现/配置快照，不弹确认、不记录任务。工具以原生对象注册（不 import DSH 内部包），输出符合 DSH 支持的 JSON Schema 子集；工具 guidance 随工具可用性渲染。
+- **本机工具发现（只读）**（`lib/probe.js`、`lib/recipes.js`、`lib/config.js`）：45 个技能的能力标签、库别名、可执行文件、Python/Node 模块、Docker 镜像与用法模板登记在 `lib/recipes.js`。发现按固定优先级“用户显式配置 > 已确认偏好 > PATH（含 `discovery.extraPaths`）> 常见安装目录 > Python 绑定 > 工作区 Node 依赖 > 随包技能”进行；子进程探测使用固定参数与超时（默认 3 秒），结果带来源标记与 TTL 缓存（默认 5 分钟），不联网、不安装、不递归扫描，未找到时附已检查位置。
+- **插件配置新字段**：`tools`（按库配置 `root`/`binaries`/`env`）、`discovery`（`auto`/`extraPaths`/`probeTimeoutMs`/`cacheTtlMs`）、`prefer`（偏好顺序）、`remember`（`enabled`）。未知工具标识、未知字段或错误类型在插件加载时报错；配置了但本机不存在的路径不导致加载失败，决策与诊断会说明。
+- **确认偏好持久化**（`lib/prefs.js`）：仅当用户在确认卡片第二问选择“记住”时写入 `$DSH_HOME/plugin-data/opengis-skill/preferences.json`（`DSH_HOME` 优先，缺省 `~/.dsh`）；原子写（同目录临时文件 + rename）、损坏文件忽略并备份为 `.bak`、不可写时退化为仅内存并报告；拒绝保存疑似凭据的环境变量名/值；不写 profile、不改 PATH/全局环境。`remember.enabled: false` 时“填写已有安装路径”只在本次会话的内存覆盖层生效，不写入磁盘。`diagnose()` 通过只读读取器读取偏好文件（报告 `exists` / `error`，不改写、不备份用户文件）。
+- **确认卡片**（`lib/confirm.js`）：复用 `ctx.userQuestions.ask`，`detail` 为受控长度（≤1800 字符）的 Markdown（任务、主选与理由、本机证据、用法、备选与取舍、将加载技能、缺失项与已检查位置），主问题选项不超过 5 个；第二问询问是否记住。子代理（`DELEGATED_CALLER`）与无 `userQuestions` 宿主不崩溃，返回 `status: "needs-confirmation"` 的完整草案（`draft: true`）并提示由父代理/用户确认；“安装后重试”强制刷新发现缓存后重新评估并再次确认。
+- **会话已确认方案**（`lib/intent.js`）：按会话记录当前任务的已确认/直通方案（库、技能、路径、env、用法、任务指纹、时间、显式指定）；同一任务、短确认语（“继续/好的”）与纯追问沿用方案；新任务或显式换库/换用法时旧方案失效（装配时监听宿主的 `agent/inbox/claimed` 事件，拿到新用户消息文本即调用失效规则）；重启后内存表清空，首次 GIS 实操会重新引导确认。
+- **预执行守卫**（`lib/policy.js`，`tools/pre-execute`）：只检查可直接识别的 GIS 命令/脚本调用。**永不拦截 `run_code`、终端与 shell 工具**；只读探测（`--version`/`--help`/查询类命令）与无关调用放行；GIS 实操在当前任务存在匹配的已确认/直通方案时放行，否则以可操作提示拒绝（“需先调用 `opengis_decide` 完成选型与确认…”）；识别不确定时放行；不替代宿主原有审批与沙箱规则。
+- **可选装配**（`lib/index.js`）：`inject` 仍为 `["skills"]`，provider 注册行为不变；仅当宿主提供 `tools` 服务时通过 `ctx.inject(["tools"], …)` 注册工具与监听器，无 `tools`/最小宿主退回 v0.6.2 行为；卸载时自动清理。
+- **诊断扩展**（`lib/diagnose.js`、`scripts/diagnose.mjs`）：新增 `tools`（每库发现结果）、`discovery`（自动发现开关/来源统计/已发现数）、`config`（归一化后的新字段）、`preferences`（偏好文件位置与已记住数量）、`recipes`（配方覆盖检查）、`environment` 字段；既有字段与 `healthy` 语义不变，真实包下 `problems` 仍为空；`--human` 输出追加工具发现与确认偏好摘要。
+- **适配层与文档**：`adaptations/common.md` 新增“先选型再执行（`opengis_decide`）”说明及无该工具时的退回路径；README、docs/DETAIL.md、locale/{zh,en}.json 补充自主选型、发现/配置、确认与守卫说明及配置示例；`dsh.compatibility.verified` 补充 0.4.0-rc.2 的契约、注册表集成、工具链集成与版本区间证据。
+- **测试**：新增 `test/recipes.test.mjs`、`test/config.test.mjs`、`test/prefs.test.mjs`、`test/probe.test.mjs`、`test/advisor.test.mjs`、`test/intent.test.mjs`、`test/confirm.test.mjs`、`test/tool.test.mjs`、`test/policy.test.mjs`、`test/dsh-tools-integration.test.mjs`。
+
+### Compatibility
+
+- `engines.dsh` 保持 `>=0.2.0-rc.2 <0.5.0-0`；新能力只使用已在 0.4.0-rc.2 源码核对过的公开服务/事件（`ctx.inject`、`ctx.tools.register`、`tools/pre-execute`、`ctx.userQuestions.ask`、`ctx.get`），可选服务缺失即退回原 provider 行为；零运行时依赖，不 import DSH 内部包。
+
 ## [0.6.2] - 2026-12-27
 
 ### Fixed — DeepSeek Harness 0.4.0-rc.1 适配

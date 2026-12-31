@@ -40,6 +40,12 @@ export interface OpenGisDiagnosis {
 	hostVersionHint: string | null;
 	healthy: boolean;
 	problems: string[];
+	tools: Record<string, unknown>;
+	discovery: Record<string, unknown>;
+	config: Record<string, unknown>;
+	preferences: { file: string | null; exists: boolean; error: string | null; tools: Record<string, unknown>; count: number };
+	recipes: { skills: number; problems: string[] };
+	environment: Record<string, unknown>;
 }
 
 /** Options accepted by diagnose(), used by the tests to point at a fixture tree. */
@@ -48,12 +54,16 @@ export interface OpenGisDiagnoseOptions {
 	adaptationRoot?: string;
 	manifestFile?: string;
 	packageFile?: string;
-	config?: {
-		scenario?: string;
-		groups?: string[];
-		skills?: string[];
-		exclude?: string[];
-	};
+	config?: import("./index.js").OpenGisSkillConfig;
+	discovery?: import("./probe.js").OpenGisDiscoverySnapshot;
+	discover?: boolean;
+	cwd?: string;
+	home?: string;
+	dataRoot?: string;
+	prefsFile?: string;
+	now?: () => number;
+	io?: Record<string, unknown>;
+	run?: (executable: string, args: string[], options: Record<string, unknown>) => Record<string, unknown>;
 }
 
 /** Produce the read-only diagnostic snapshot; never throws and never writes. */

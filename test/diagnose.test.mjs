@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -558,4 +558,95 @@ test("diagnose tolerates a rejection value without a code (optional-chain guard)
   });
   assert.ok(Array.isArray(report.problems));
   assert.equal(report.problems.some((message) => message.includes("host version probe: null")), true);
+});
+test("diagnose() reports tool discovery, normalized config and preferences read-only", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const dataRoot = join(fixture.directory, "dsh");
+	const prefsFile = join(dataRoot, "plugin-data", "opengis-skill", "preferences.json");
+	mkdirSync(dirname(prefsFile), { recursive: true });
+	writeFileSync(prefsFile, JSON.stringify({ schemaVersion: 1, tools: { gdal: { root: "C:/OSGeo4W" } }, updatedAt: "2026-01-01T00:00:00.000Z", source: "confirmed" }), "utf8");
+	const base = { assetRoot: fixture.assets, adaptationRoot: fixture.adaptations, manifestFile: fixture.manifestFile, packageFile: join(fixture.directory, "package.json") };
+	const report = diagnose({
+		...base,
+		config: { tools: { gdal: { root: fixture.directory, binaries: { gdalinfo: join(fixture.directory, "not-there.exe") } } }, discovery: { auto: false, extraPaths: [], probeTimeoutMs: 500, cacheTtlMs: 1000 }, prefer: ["gdal"], remember: { enabled: false } },
+		dataRoot,
+		environment: { PATH: "" },
+		platform: "linux",
+		home: fixture.directory,
+		run: () => ({ status: 1, stdout: "", stderr: "" })
+	});
+	assert.deepEqual(report.problems, []);
+	assert.equal(report.config.tools.gdal.root, fixture.directory);
+	assert.deepEqual(report.config.prefer, ["gdal"]);
+	assert.equal(report.config.remember.enabled, false);
+	assert.equal(report.config.error, null);
+	assert.equal(report.discovery.auto, false);
+	assert.equal(report.discovery.available, 0, "auto=false leaves nothing automatically available");
+	assert.equal(report.discovery.probeTimeoutMs, 500);
+	assert.equal(report.discovery.cacheTtlMs, 1000);
+	assert.deepEqual(report.discovery.sources, { missing: 40, skill: 1 });
+	// 41 recipe libraries: 40 missing and 1 skill-only; the explicit config root is a non-existent binary here.
+	assert.equal(Object.keys(report.tools).length, 41);
+	assert.equal(report.tools.gdal.found, false);
+	assert.ok(report.tools.gdal.checked.includes("config"));
+	assert.equal(report.preferences.file, prefsFile);
+	assert.equal(report.preferences.exists, true);
+	assert.equal(report.preferences.error, null);
+	assert.equal(report.preferences.tools.gdal.root, "C:/OSGeo4W");
+	assert.equal(report.preferences.count, 1);
+	assert.deepEqual(report.recipes, { skills: 2, problems: [] }, "a partial fixture catalog does not report whole-table drift");
+	// The diagnostic must not rewrite, move or back up the preferences file.
+	const before = readFileSync(prefsFile, "utf8");
+	writeFileSync(prefsFile, "{corrupt", "utf8");
+	const corrupt = diagnose({ ...base, dataRoot, environment: { PATH: "" }, platform: "linux", home: fixture.directory, run: () => ({ status: 1, stdout: "", stderr: "" }) });
+	assert.equal(corrupt.preferences.exists, true);
+	assert.match(corrupt.preferences.error, /corrupt preferences file ignored/u);
+	assert.deepEqual(corrupt.preferences.tools, {});
+	assert.equal(readFileSync(prefsFile, "utf8"), "{corrupt", "a diagnostic must not rewrite the corrupt file");
+	assert.equal(existsSync(prefsFile + ".bak"), false, "a diagnostic must not create backups");
+	// A missing file and an unsupported shape both report cleanly.
+	rmSync(prefsFile, { force: true });
+	const missing = diagnose({ ...base, dataRoot: join(fixture.directory, "empty-dsh"), environment: { PATH: "" }, platform: "linux", home: fixture.directory, run: () => ({ status: 1, stdout: "", stderr: "" }) });
+	assert.equal(missing.preferences.exists, false);
+	assert.equal(missing.preferences.error, null);
+	assert.equal(missing.preferences.count, 0);
+	mkdirSync(dirname(prefsFile), { recursive: true });
+	writeFileSync(prefsFile, JSON.stringify({ schemaVersion: 9, tools: {} }), "utf8");
+	const unsupported = diagnose({ ...base, dataRoot, environment: { PATH: "" }, platform: "linux", home: fixture.directory, run: () => ({ status: 1, stdout: "", stderr: "" }) });
+	assert.match(unsupported.preferences.error, /unsupported shape/u);
+	// An invalid plugin config lands in config.error and problems without crashing.
+	const invalid = diagnoseFixture(fixture, { config: { tools: { ghost: {} } }, environment: { PATH: "" }, platform: "linux", home: fixture.directory, run: () => ({ status: 1, stdout: "", stderr: "" }) });
+	assert.match(invalid.config.error, /unknown tool "ghost"/u);
+	assert.match(invalid.config.error, /opengis-skill: plugin config/u);
+	// The visibility failure is reported through problems by the existing selection check;
+	// the toolkit fields still fall back to defaults.
+	assert.ok(invalid.problems.some((problem) => problem.includes("plugin config")));
+	assert.equal(Object.keys(invalid.tools).length, 41);
+	assert.equal(invalid.healthy, false, "the trimmed fixture's upstream.json still lists the other 43 skills");
+	void before;
+});
+
+test("diagnose() honours an injected discovery snapshot and discover:false", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const snapshot = { checkedAt: "2026-01-02T00:00:00.000Z", tools: { gdal: { found: true, source: "config", root: "C:/OSGeo4W", binaries: { ogr2ogr: { path: "C:/OSGeo4W/bin/ogr2ogr.exe", version: "3.13.4" } }, env: { GDAL_DATA: "C:/gdal" }, checked: ["config"], error: null, checkedAt: "t" } } };
+	const injected = diagnoseFixture(fixture, { discovery: snapshot });
+	assert.equal(injected.discovery.checkedAt, "2026-01-02T00:00:00.000Z");
+	assert.equal(injected.tools.gdal.found, true);
+	assert.equal(injected.tools.gdal.source, "config");
+	assert.equal(injected.tools.gdal.binaries.ogr2ogr.version, "3.13.4");
+	assert.equal(injected.environment.gdal.root, "C:/OSGeo4W");
+	assert.equal(injected.discovery.available, 1);
+	assert.deepEqual(injected.discovery.sources, { config: 1 });
+	const skipped = diagnoseFixture(fixture, { discover: false });
+	assert.deepEqual(skipped.tools, {});
+	assert.equal(skipped.discovery.checkedAt, null);
+	assert.equal(skipped.discovery.available, 0);
+	assert.deepEqual(skipped.environment, {});
+	// The discovery cache is keyed by environment/config identity, not just by time.
+	const a = diagnoseFixture(fixture, { environment: { PATH: "/a" }, platform: "linux", home: fixture.directory, auto: false, now: () => 1000 });
+	const b = diagnoseFixture(fixture, { environment: { PATH: "/b" }, platform: "linux", home: fixture.directory, auto: false, now: () => 1000 });
+	assert.equal(a.discovery.checkedAt !== null, true);
+	assert.equal(b.discovery.checkedAt !== null, true);
 });

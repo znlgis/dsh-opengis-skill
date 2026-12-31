@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2027-01-01
+
+### Added — 1.0.0 稳定版与可验证的交付门禁
+
+- **设置面板与配置接口加固**（`lib/panel.js`、`client.js`）：POST 路由强制 JSON 内容类型、同源与自定义头（`x-opengis-panel`）校验，前置 Content-Length 上限与流式超限拒绝，响应前检查 `headersSent`/`writableEnded`、状态码归一化与 `nosniff`/`Allow` 头，未知配置键/`__proto__` 等原型键 400 拒绝，状态快照中的敏感 env 值脱敏，`/preferences` 写盘失败时回退文档与响应状态一致，`/refresh` 复用刷新快照只探测一次。客户端拆分保存/刷新/偏好忙碌状态与请求代次，防重复提交与乱序覆盖；仅发送相对初始草稿有变化的字段的最小补丁（服务端按 key 合并）；保存后自动刷新不覆盖期间编辑；2xx 非 JSON/`ok:false`/超时与卸载中止处理；错误码双语映射、服务空态/括号/示例本地化与可访问性改进。
+- **1.0.0 兼容与发布声明**（`package.json`、`lib/index.js`）：`dsh.client.inject` 声明 `@deepseek-ai/dsh-client-ui-plugin-manager`；发布包只携带 `docs/DETAIL.md` 与 `docs/compatibility.md`（内部设计稿 `docs/UPGRADE-PLAN.md` 仅保留源码并标注历史归档）；`assumed` 区间收紧为 `>0.4.0-rc.2 <0.5.0-0`，不再与已实测的 `0.4.0-rc.2` 重叠。
+- **门禁可信度**（`scripts/mutate.mjs`、`scripts/check-coverage.mjs`、`scripts/check-rule-matrix.mjs`、`scripts/compat-report.mjs`、`.github/workflows/ci.yml`）：变异引擎在 engine error/超时与预算截断时不再假绿（`--require-complete`），时间预算在 setup 之后起算并按测试文件缓存 baseline 探测，`--max-mutants` 成为硬上限，`expandGlob` 拒绝逃逸并支持通配目录段，数字字面量下划线与导入扫描修复；覆盖率门禁校验期望文件集合与严格参数解析；规则矩阵校验 `RULES.sourceLine` 与真实调用点；兼容报告补齐工具/面板套件，超时/信号记 fail，`--out` 缺值报错；CI 改为统一运行 `npm run check`（含 `check:rules`）、增加 Node 26、显式超时/并发组与 sync `--expected-commit`，变异任务使用 `--require-complete`。
+- **集成测试宿主探测**（`test/helpers/dsh-host.mjs`、`test/dsh-*.test.mjs`）：新增 `DSH_EXECUTABLE`/`DSH_INSTALL_DIR` 覆盖与 `DSH_REQUIRE_INTEGRATION=1` 严格模式，修正 macOS `Contents/Resources` 路径，engines 守卫补齐下一发行线探针并增加不依赖宿主安装的纯 Node 校验，固定 sleep 改为等待/轮询。
+
+### Fixed — 选型、守卫、偏好与探测正确性
+
+- **反引号命令与显式用法**（`lib/recipes.js`、`lib/advisor.js`）：修正反引号未匹配导致“用 `gdalwarp ...`”落入 needs-input 的缺陷；`parseUsageFromTask` 剥离成对引号并避免把疑问/文档语句当作用法；主能力加分按任务顺序；`ogrinfo` 纳入 GDAL 二进制；被目录裁剪掉的技能不再被选为确认方案；歧义提示不再承诺不存在的卡片。
+- **确认与备选**（`lib/tool.js`、`lib/confirm.js`）：选择缺失/有阻塞的备选不再记为 confirmed 或写入会话方案，切换库时不会沿用原库显式用法；`acceptPath` 先校验路径确能解析到目标工具/运行时再持久化，失败不残留偏好并回报 `rememberError`/`rejectedEnv`；空输入、URL 与任意二进制名不再被接受；`resolveUserPath` 按库/运行时校验可执行文件名；非缺失流程的自定义文本不再当作填写路径；`install-retry` 空值保护；`inspect` 只读读取偏好且敏感 env 脱敏。
+- **会话方案**（`lib/intent.js`）：纯追问（“为什么不用 QGIS？”）不再清空已确认计划；混合多个 GIS 库的调用不再借已确认库放行；删除只写不读、无限增长的 `tasks` 表；失效/追问/换库/换用法规则补充回归测试。
+- **预执行守卫**（`lib/policy.js`）：`--help`/`--version`/`--debug` 等只读旗标不能再绕过写操作；单个 `&` 拆分命令段（保留 `2>&1` 重定向）；`docker container run` 等子命令正确判定；`PYTHON_IMPORT` 全局正则 `lastIndex` 污染修复；只识别可执行位置上的 GIS 命令，`dotnet build`/`grep grass`/`echo` 文本不再误伤；`curl -o`、SQL `INSTALL spatial`、`pip install gdal==...`/`apt-get install gdal-bin` 等边界补充；清理 `bruile` 拼写与重复写法；`run_code` 永不拦截、shell 工具检查的边界与文档统一。
+- **偏好与配置**（`lib/prefs.js`、`lib/config.js`）：偏好文件容忍 UTF-8 BOM；敏感 env 过滤不再被安全名单绕过并覆盖 URL 内嵌凭据、Authorization/Bearer、常见 token 前缀；`rememberRuntime`/`remember` 拒绝未知 id/库；原子写唯一临时名与 0600/0700 权限；`tools.binaries` 键白名单、路径 trim/去成对引号、`probeTimeoutMs` 1–60000 与 `cacheTtlMs` 0–86400000 上界、重复运行时别名与空条目报错、config env 凭据拒绝。
+- **本机发现与诊断**（`lib/probe.js`、`lib/runtimes.js`、`lib/diagnose.js`）：修复 Node 运行时 `found` 恒真；`describe(null)` 等非 Error cause 不再抛错；`scanConfiguredEntry` 按 wanted 过滤；`tools.qgis.root` 补齐 QGIS 派生 env/PyQGIS 解释器与安装根；运行时 env 对 standalone/python-import/node-dep/node 一致传播（配置 env 同时进入探测与执行方案）；Python import 与 QGIS 版本探测默认放宽到 10s/8s，显式非默认 `probeTimeoutMs` 统一覆盖；跳过 `qgis_mapserv.fcgi --version` 并复用套装版本；Docker inspect 区分镜像缺失/守护进程不可达/权限不足；Python 导入探测使用 `-B` 与中性 cwd；多捆绑解释器逐个尝试；`inferRoot` 识别 `Library/bin` 且不污染裸命令 root；`mergeProbeEnv` 仅 Windows 大小写不敏感；`checked` 条目有界；QGIS 行别分类按布局/包装器优先（LTS 线 `3.44+`、其余 3.x/4.x/5.x 归正式版）并支持 mapserv-only 根；GRASS 版本化包装器在按库 root/extraPaths 下可发现；node 依赖仅在 `node_modules` 已安装时 found，区分 `declared`/`installed`；发现缓存在探测完成后计时；`diagnose()` 永不抛错（`statSync`/非法路径/`readdir` 异常入 problems）、缓存键含注入项与偏好/环境变量、只读参考已记住偏好、`hostVersionHint` 路径解析稳健、`available` 计数语义一致（不再因 `auto:false` 强归零）、配方检查不因技能数不足跳过（`complete`/`missing`/`extra`/`skipped`）。
+- **内容与链接工具**（`lib/catalog.js`、`lib/markdown-links.js`、`lib/taxonomy.js`、`lib/citations.js`、`lib/adaptations.js`）：同步字节规范化不再损坏非 UTF-8 文本；链接解析支持 query/fragment、`<path>` 与可选 title、忽略代码块伪链接，修复文件系统/盘根目录包含判断；taxonomy 原型链访问与配置列表 trim；三段式版本排除预发布/构建后缀且引用按文档顺序；适配层 missing→malformed 状态更新与行首标签锚定；属性测试反例写临时目录、墙钟断言放宽；`sync-units` 恢复 console 方法。
+- **发布校验加固**（`scripts/validate-checks.mjs`）：`files` 必需清单补 `client.js`/`docs/DETAIL.md`/`docs/compatibility.md`，`exports` 必须声明 `./client`；严格日历日期校验（拒绝 `2026-02-31` 等滚动日期）与 hyphen 版本区间校验（拒绝 `" - "` 空区间）；`RULES` 的 129 条 `sourceLine` 与真实 `error()/warn()` 调用点重新对齐并由 `check:rules` 双向强制校验。
+
+### Tests & Docs
+
+- 更新与新增覆盖：`lib/policy.js`、`lib/advisor.js`、`lib/intent.js`、`lib/tool.js`、`lib/confirm.js`、`lib/prefs.js`、`lib/config.js`、`lib/probe.js`、`lib/diagnose.js`、`lib/panel.js`、`lib/catalog.js`、`lib/citations.js`、`lib/markdown-links.js`、`lib/taxonomy.js`、`lib/adaptations.js`、`scripts/*`、`client.js` 与对应测试套件；`test/helpers/dsh-host.mjs` 为三份集成测试共享宿主探测。
+- 文档：README 恢复并重写被截断的目录结构、设计说明、故障排查、插件关系与许可章节，更新兼容性（0.4.0-rc.2 实测/assumed 区间）、守卫边界、服务配方数量、检查命令与包体积；`docs/UPGRADE-PLAN.md` 标注历史归档；`CHANGELOG.md` 记录 1.0.0；`docs/compatibility.md` 重新生成；`locale/{zh,en}.json` 与 `docs/DETAIL.md` 同步。
+
+### Compatibility
+
+- `engines.dsh` 保持 `>=0.2.0-rc.2 <0.5.0-0`；零运行时依赖，不 import DSH 内部包；旧宿主（仅 `skills`）行为保持不变；`dsh.client` 新增对 `plugin-manager` 的注入声明以匹配面板注册的 `plugins.bundle.config` 槽位。
 ## [0.9.0] - 2026-12-31
 
 ### Changed — 按运行时简化配置（同语言/同套装只配一次）

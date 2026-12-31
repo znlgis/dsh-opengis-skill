@@ -18,6 +18,7 @@ import {
 	inspectAdaptationSync,
 	isMissingFile,
 	listAdaptations,
+	nestedBullets,
 	OPTIONAL_TOOLS,
 	readAdaptation,
 	readAdaptationSync,
@@ -169,6 +170,94 @@ test("malformed guidance still throws, and the synchronous variant matches", asy
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
+});
+
+test("a malformed file after a missing read clears the stale degradation", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "opengis-adaptation-recover-"));
+	try {
+		const degradedRoot = join(directory, "adaptations");
+		mkdirSync(degradedRoot, { recursive: true });
+		const malformed = "## 不是必需的标题\n\n- **加载与引用**：x\n";
+		const file = join(degradedRoot, "gdal.md");
+
+		assert.equal(await readAdaptation(degradedRoot, "gdal"), "");
+		assert.deepEqual(degradationsOf(degradedRoot), [{ skill: "gdal", reason: DEGRADE_ADAPTATION_MISSING }]);
+		writeFileSync(file, malformed);
+		await assert.rejects(() => readAdaptation(degradedRoot, "gdal"), /must start with/u);
+		assert.deepEqual(degradationsOf(degradedRoot), [], "async: a present but malformed file must not leave a missing degradation");
+
+		rmSync(file);
+		const inspected = inspectAdaptationSync(degradedRoot, "gdal");
+		assert.equal(inspected.reason, DEGRADE_ADAPTATION_MISSING);
+		assert.deepEqual(degradationsOf(degradedRoot), [{ skill: "gdal", reason: DEGRADE_ADAPTATION_MISSING }]);
+		writeFileSync(file, malformed);
+		assert.throws(() => inspectAdaptationSync(degradedRoot, "gdal"), /must start with/u);
+		assert.deepEqual(degradationsOf(degradedRoot), [], "inspect: a present but malformed file must clear the stale record");
+
+		rmSync(file);
+		inspectAdaptationSync(degradedRoot, "gdal");
+		assert.deepEqual(degradationsOf(degradedRoot), [{ skill: "gdal", reason: DEGRADE_ADAPTATION_MISSING }]);
+		writeFileSync(file, malformed);
+		assert.throws(() => readAdaptationSync(degradedRoot, "gdal"), /must start with/u);
+		assert.deepEqual(degradationsOf(degradedRoot), [], "sync: a present but malformed file must clear the stale record");
+
+		rmSync(file);
+		inspectAdaptationSync(degradedRoot, "gdal");
+		writeFileSync(file, "## DeepSeek Harness 使用建议\n");
+		assert.equal(readAdaptationSync(degradedRoot, "gdal"), "## DeepSeek Harness 使用建议");
+		assert.deepEqual(degradationsOf(degradedRoot), [], "sync: a recovered file must clear the stale record");
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("bullet checks anchor at the line start and tolerate CRLF", () => {
+	const heading = "## DeepSeek Harness 使用建议";
+	const text = [
+		heading,
+		"",
+		"- **加载与引用**：先读正文，再用 `read` 查参考，正文提到 - **验证产物** 只是举例。",
+		"  - **验证产物**：嵌套里写 `read_image` 不算顶层条目。",
+		"  - 先看目录，再按需跳读。",
+		"- **执行环境**：命令走 `bash`。",
+		"  - Windows 原生走 `pwsh`。",
+		"  - 长任务用 `job_output` 收日志。",
+		"- **先探测版本**：先看版本再决定命令。",
+		"  - 低版本参数不要照抄。",
+		"  - 拿不准就先看帮助。",
+		"- **验证产物**：检查输出文件是否正常。",
+		"  - 退出码 0 不代表结果正确。",
+		"  - 出图前先确认输入存在。",
+		"- **风险与权限**：覆盖前先确认。",
+		"  - 凭据不进日志。",
+		"  - 安装前先问用户。",
+		"",
+		"补充说明：这段文字把文件长度补到阈值以上，让结构检查而不是长度检查决定结果。".repeat(30)
+	].join("\n");
+	const problems = adaptationProblems("gdal", text);
+	assert.ok(
+		problems.includes('adaptations/gdal.md: "验证产物" must cite a concrete command or tool in backticks, not just prose'),
+		"a nested bullet carrying the label must not satisfy the top-level verification bullet: " + problems.join(" | ")
+	);
+	assert.ok(
+		problems.includes('adaptations/gdal.md: "先探测版本" must cite a concrete command or tool in backticks, not just prose'),
+		"a prose mention of the label must not mask a prose-only probe bullet"
+	);
+	assert.equal(problems.some((problem) => problem.includes("must keep the order")), false, "required bullets are in order");
+	assert.deepEqual(nestedBullets(text, "验证产物"), ["- 退出码 0 不代表结果正确。", "- 出图前先确认输入存在。"]);
+	assert.deepEqual(nestedBullets(text, "先探测版本"), ["- 低版本参数不要照抄。", "- 拿不准就先看帮助。"]);
+
+	const crlf = text.replaceAll("\n", "\r\n");
+	const crlfProblems = adaptationProblems("gdal", crlf);
+	assert.ok(crlfProblems.includes("adaptations/gdal.md: contains CR bytes; adaptations must use LF"));
+	assert.equal(crlfProblems.some((problem) => problem.includes("must keep the order")), false, "CRLF must not break line-anchored order checks");
+	assert.equal(crlfProblems.some((problem) => problem.includes("missing the")), false, "CRLF must not hide top-level bullets");
+	assert.equal(
+		crlfProblems.some((problem) => problem.includes('"验证产物" must cite a concrete command')),
+		true,
+		"CRLF must not make a nested duplicate look like the top-level bullet"
+	);
+	assert.deepEqual(nestedBullets(crlf, "先探测版本"), ["- 低版本参数不要照抄。", "- 拿不准就先看帮助。"], "sub-bullets are read from CRLF text");
 });
 
 test("commonProblems rejects a stub shared file", () => {

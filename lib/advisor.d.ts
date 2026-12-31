@@ -2,6 +2,9 @@ import type { OpenGisDiscoveryOptions, OpenGisDiscoverySnapshot } from "./probe.
 import type { OpenGisNormalizedConfig } from "./config.js";
 
 export declare const DECISION_STATUS: Readonly<{ CONFIRM: "needs-confirmation"; DIRECT: "direct"; INPUT: "needs-input" }>;
+/** Executables that can be named as an explicit usage in a task (single source for G3 direct). */
+export declare const USAGE_BINARIES: readonly string[];
+export declare function containsTerm(text: string, term: string): boolean;
 export interface OpenGisUsagePlan { usage: string; mode: string }
 export interface OpenGisSelectedPlan {
 	library: string;

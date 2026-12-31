@@ -98,7 +98,7 @@ test("the skill-file contract tables are exact", () => {
 test("the citation patterns have their literal sources and flags", () => {
   assert.equal(SKILL_EXAMPLE.source, "skill\\(\\{\\s*name:\\s*\"([a-z0-9-]+)\"\\s*\\}\\)");
   assert.equal(SKILL_EXAMPLE.flags, "gu");
-  assert.equal(THREE_PART.source, "(?<![\\d.])(\\d+\\.\\d+\\.\\d+)(?![\\d.])");
+  assert.equal(THREE_PART.source, "(?<![\\d.])(\\d+\\.\\d+\\.\\d+)(?!\\d)(?!\\.\\d)(?!-[0-9A-Za-z])(?!\\+)");
   assert.equal(TWO_PART.source, "(?<![\\d.])(\\d+\\.\\d+)(?![\\d.])");
   assert.equal(SKILL_POINTER.flags, "gu");
 });

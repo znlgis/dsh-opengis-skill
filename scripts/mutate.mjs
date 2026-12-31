@@ -15,20 +15,29 @@
  *   - lib/*.js      mutation score >= 90%
  *   - scripts/*.mjs mutation score >= 85%
  *
- * Exit codes: 0 when every scope with executed mutants meets its threshold,
- * 1 when a scope is below its threshold, 2 for an engine error (bad arguments,
- * missing test mapping, restore-hash mismatch, sandbox failure).
+ * Exit codes: 0 when every scope with executed mutants meets its threshold and
+ * every executed mutant produced a valid verdict, 1 when a scope is below its
+ * threshold, 2 for an engine error (bad arguments, missing test mapping,
+ * restore-hash mismatch, sandbox failure), when any mutant failed to produce a
+ * verdict (timeout/spawn/runner/exception), or when --require-complete is set
+ * and the campaign did not finish every planned mutant (budget stop, report-only,
+ * skipped or errored mutants).
+ *
+ * The time budget covers only the measured phase. Target resolution, baseline
+ * detector probes, mutant generation and the sandbox copy run before the budget
+ * clock starts and are reported separately as setupMs.
  *
  * Usage:
  *   node scripts/mutate.mjs [--scope lib|scripts|all] [--targets <glob...>]
  *     [--test-map <json>] [--seed <n>] [--report <path>] [--report-only]
  *     [--max-mutants <n>] [--time-budget-seconds <n>] [--timeout-ms <n>]
  *     [--threshold-lib <pct>] [--threshold-scripts <pct>] [--root <dir>] [--quiet]
+ *     [--require-complete]
  */
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -76,6 +85,7 @@ export function parseArguments(argv) {
 		seed: 1,
 		report: DEFAULT_REPORT,
 		reportOnly: false,
+		requireComplete: false,
 		maxMutants: 0,
 		timeBudgetSeconds: DEFAULT_TIME_BUDGET_SECONDS,
 		timeoutMs: 60000,
@@ -111,6 +121,7 @@ export function parseArguments(argv) {
 			index++;
 		} else if (argument === "--max-mutants") {
 			options.maxMutants = requireNumber(argument, requireValue(argument, index), 0);
+			if (!Number.isInteger(options.maxMutants)) throw new EngineError("--max-mutants expects a non-negative integer, got " + argv[index + 1]);
 			index++;
 		} else if (argument === "--time-budget-seconds") {
 			options.timeBudgetSeconds = requireNumber(argument, requireValue(argument, index), 0);
@@ -134,6 +145,8 @@ export function parseArguments(argv) {
 			index++;
 		} else if (argument === "--report-only") {
 			options.reportOnly = true;
+		} else if (argument === "--require-complete") {
+			options.requireComplete = true;
 		} else if (argument === "--quiet") {
 			options.quiet = true;
 		} else if (argument === "--help" || argument === "-h") {
@@ -166,51 +179,155 @@ export function defaultRoot() {
 }
 
 /**
- * Expand one simple glob ("lib/*.js", "scripts/*.mjs", "lib/**") into files.
+ * Split a target pattern into validated segments.
  *
- * Only "*" and "**" are supported: that is all the engine and its mappings need,
- * and a tiny matcher is safer than a hand-rolled full glob implementation.
+ * Patterns are anchored at the repository root: an absolute path or a ".."
+ * segment would otherwise resolve outside the checkout (and let the engine
+ * mutate files it must never touch), so both are rejected before any lookup.
+ *
+ * @param pattern - repository-relative glob.
+ * @returns the normalized path segments.
+ * @throws {EngineError} when the pattern is empty, absolute or contains "..".
+ */
+function splitPattern(pattern) {
+	const normalized = pattern.replaceAll("\\", "/");
+	if (normalized.length === 0) throw new EngineError("target pattern must not be empty");
+	if (normalized.startsWith("/") || /^[A-Za-z]:\//u.test(normalized)) {
+		throw new EngineError("target pattern must be repository-relative, got an absolute path: " + pattern);
+	}
+	const segments = normalized.split("/").filter((segment) => segment !== "" && segment !== ".");
+	if (segments.length === 0) throw new EngineError("target pattern must not be empty");
+	if (segments.some((segment) => segment === "..")) {
+		throw new EngineError("target pattern must not contain a .. segment: " + pattern);
+	}
+	return segments;
+}
+
+/** @returns whether one path segment matches a glob segment with "*" wildcards. */
+function segmentMatches(patternSegment, name) {
+	if (patternSegment === "*") return true;
+	if (!patternSegment.includes("*")) return patternSegment === name;
+	const regex = new RegExp(
+		"^" + patternSegment.split("*").map((part) => part.replace(/[.+^$()|[\]{}?]/gu, "\\$&")).join("[^/]*") + "$",
+		"u"
+	);
+	return regex.test(name);
+}
+
+/**
+ * Match path segments against pattern segments.
+ *
+ * Unlike the old tail matcher this understands a wildcard directory segment
+ * (for example "test" + "/" + "*" + "/" + "x.js") and a globstar segment at any
+ * depth (a globstar pattern under lib/ matches both lib/a.js and lib/sub/a.js).
+ *
+ * @param patternSegments - pattern segments below the literal base.
+ * @param pathSegments - candidate segments relative to that base.
+ * @returns whether the candidate path matches.
+ */
+function matchesSegments(patternSegments, pathSegments) {
+	if (patternSegments.length === 0) return pathSegments.length === 0;
+	const [head, ...rest] = patternSegments;
+	if (head === "**") {
+		if (matchesSegments(rest, pathSegments)) return true;
+		return pathSegments.length > 0 && matchesSegments(patternSegments, pathSegments.slice(1));
+	}
+	if (pathSegments.length === 0) return false;
+	return segmentMatches(head, pathSegments[0]) && matchesSegments(rest, pathSegments.slice(1));
+}
+
+/**
+ * Reject a candidate whose real path escapes the repository root.
+ *
+ * The lexical pattern check already blocks "..", but a symlink inside the
+ * checkout can still point outside; resolving both sides catches that before a
+ * single byte is mutated.
+ *
+ * @param rootReal - realpath of the repository root.
+ * @param absolute - candidate path under the root.
+ * @param pattern - the pattern that produced it, for the message.
+ * @throws {EngineError} when realpath leaves the root.
+ */
+function assertInsideRoot(rootReal, absolute, pattern) {
+	let real;
+	try {
+		real = realpathSync(absolute);
+	} catch {
+		return;
+	}
+	if (!real.startsWith(rootReal + sep)) {
+		throw new EngineError("target pattern escapes the repository root: " + pattern + " -> " + real);
+	}
+}
+
+/**
+ * Expand one glob ("lib/*.js", "scripts/*.mjs", "lib/**", a globstar pattern
+ * such as lib + globstar + "/*.js", or a wildcard directory segment) into files.
+ *
+ * "*" matches within one segment, "**" matches any number of directory levels.
+ * Absolute paths and ".." segments are rejected, and every candidate is
+ * checked with realpath so a symlink cannot smuggle the engine outside the
+ * repository root.
  *
  * @param root - absolute repository root.
  * @param pattern - repository-relative glob with "/" separators.
  * @returns sorted repository-relative POSIX file paths.
+ * @throws {EngineError} when the pattern is unsafe or a candidate escapes the root.
  */
 export function expandGlob(root, pattern) {
-	const normalized = pattern.replaceAll("\\", "/").replace(/^\.\//u, "");
-	const segments = normalized.split("/");
+	const segments = splitPattern(pattern);
+	const rootReal = realpathSync(root);
 	const wildcardIndex = segments.findIndex((segment) => segment.includes("*"));
 	if (wildcardIndex === -1) {
-		const absolute = join(root, normalized);
-		return existsSync(absolute) && statSync(absolute).isFile() ? [normalized] : [];
+		const absolute = resolve(root, ...segments);
+		if (!existsSync(absolute) || statSync(absolute).isFile() !== true) return [];
+		assertInsideRoot(rootReal, absolute, pattern);
+		return [segments.join("/")];
 	}
 	const baseSegments = segments.slice(0, wildcardIndex);
-	const base = join(root, ...baseSegments);
-	const recursive = segments.slice(wildcardIndex).some((segment) => segment === "**");
-	const tailSegments = segments.slice(wildcardIndex).filter((segment) => segment !== "**");
-	const tail = tailSegments.join("/");
-	const toRegex = (glob) => new RegExp("^" + glob.split("*").map((part) => part.replace(/[.+^$()|[\]{}?]/gu, "\\$&")).join("[^/]*") + "$", "u");
-	// A bare "**" tail matches every file below the base directory; "**/x" keeps
-	// matching only names equal to x, which is enough for the engine targets.
-	const tailRegex = recursive && tail === "" ? /^.*$/u : toRegex(tail);
-	const walk = (directory, relativeDirectory) => {
-		const found = [];
+	const matcherSegments = segments.slice(wildcardIndex);
+	const base = resolve(root, ...baseSegments);
+	const found = [];
+	const walk = (directory, relativeSegments, visited) => {
+		let realDirectory;
+		try {
+			realDirectory = realpathSync(directory);
+		} catch {
+			return;
+		}
+		if (visited.has(realDirectory)) return;
+		visited.add(realDirectory);
 		let entries;
 		try {
 			entries = readdirSync(directory, { withFileTypes: true });
 		} catch {
-			return found;
+			return;
 		}
 		for (const entry of entries) {
-			const nextRelative = relativeDirectory === "" ? entry.name : relativeDirectory + "/" + entry.name;
-			if (entry.isDirectory()) {
-				if (!SKIP_COPY.has(entry.name) && (recursive || entry.name === tailSegments[0])) found.push(...walk(join(directory, entry.name), nextRelative));
-			} else if (entry.isFile() && tailRegex.test(nextRelative)) {
-				found.push(baseSegments.concat([nextRelative]).join("/"));
+			if (SKIP_COPY.has(entry.name)) continue;
+			const fullPath = join(directory, entry.name);
+			const childSegments = [...relativeSegments, entry.name];
+			let isDirectory = entry.isDirectory();
+			let isFile = entry.isFile();
+			if (entry.isSymbolicLink()) {
+				try {
+					const stats = statSync(fullPath);
+					isDirectory = stats.isDirectory();
+					isFile = stats.isFile();
+				} catch {
+					isFile = false;
+				}
+			}
+			if (isDirectory) {
+				walk(fullPath, childSegments, visited);
+			} else if (isFile && matchesSegments(matcherSegments, childSegments)) {
+				assertInsideRoot(rootReal, fullPath, pattern);
+				found.push([...baseSegments, ...childSegments].join("/"));
 			}
 		}
-		return found;
 	};
-	return walk(base, "").sort();
+	walk(base, [], new Set());
+	return found.sort();
 }
 
 /**
@@ -244,8 +361,10 @@ function existingTestFiles(root, candidates) {
  *
  * The mapping is read from the imports (and spawned script names) rather than
  * hand-maintained, so a renamed test file cannot silently detach a lib module
- * from its detector. Static curated entries still win because they know which
- * detector is fastest.
+ * from its detector. Static, single- and double-quoted imports, bare imports,
+ * dynamic import() and require() are all recognised; the curated
+ * scripts/mutation-test-map.json entries are merged with this live scan in
+ * loadTestMap().
  *
  * @param root - absolute repository root.
  * @returns target -> sorted test files.
@@ -258,12 +377,17 @@ export function deriveTestMap(root) {
 		if (mapping[target] === undefined) mapping[target] = new Set();
 		mapping[target].add(testFile);
 	};
+	// One pattern per target scope: static "from '...'", bare "import '...'",
+	// dynamic import("...") and require("..."), with the opening quote captured
+	// and matched by a backreference so a mismatched quote never attaches.
+	const libSpecifier = /(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)(["'\u0060])\.\.\/(lib\/[\w.-]+\.js)\1/gu;
+	const scriptSpecifier = /(?:from\s+|import\s*\(\s*|require\s*\(\s*|import\s+)(["'\u0060])\.\.\/(scripts\/[\w.-]+\.mjs)\1/gu;
 	for (const entry of readdirSync(testDirectory, { withFileTypes: true })) {
 		if (!entry.isFile() || !entry.name.endsWith(".test.mjs")) continue;
 		const testFile = "test/" + entry.name;
 		const text = readFileSync(join(testDirectory, entry.name), "utf8");
-		for (const match of text.matchAll(/from\s+"\.\.\/(lib\/[\w.-]+\.js)"/gu)) add(match[1], testFile);
-		for (const match of text.matchAll(/from\s+"\.\.\/(scripts\/[\w.-]+\.mjs)"/gu)) add(match[1], testFile);
+		for (const match of text.matchAll(libSpecifier)) add(match[2], testFile);
+		for (const match of text.matchAll(scriptSpecifier)) add(match[2], testFile);
 		for (const match of text.matchAll(/["'\u0060]((?:\.\.\/)?scripts\/[\w.-]+\.mjs)/gu)) add(match[1].replace(/^\.\.\//u, ""), testFile);
 	}
 	const output = {};
@@ -305,14 +429,21 @@ export function detectorBaselinePasses(root, testFile, timeoutMs) {
  * curated scripts/mutation-test-map.json is merged with the live import scan so
  * a changed test layout still resolves. Every target must end up with at least
  * one existing detector, otherwise the engine refuses to produce a dishonest
- * score.
+ * score. Baseline probes are cached per unique test file: a detector shared by
+ * several targets is spawned once, not once per target.
  *
  * @param root - absolute repository root.
  * @param options - parsed CLI options.
  * @param targets - resolved target files.
+ * @param probe - injectable baseline probe (root, testFile, timeoutMs).
  * @returns the mapping and the source label for the report.
  */
 export function loadTestMap(root, options, targets, probe = detectorBaselinePasses) {
+	const baselineCache = new Map();
+	const probeOnce = (testFile) => {
+		if (!baselineCache.has(testFile)) baselineCache.set(testFile, probe(root, testFile, options.timeoutMs));
+		return baselineCache.get(testFile);
+	};
 	if (options.testMap !== undefined) {
 		const path = resolve(root, options.testMap);
 		if (!existsSync(path)) throw new EngineError("--test-map file not found: " + path);
@@ -328,7 +459,7 @@ export function loadTestMap(root, options, targets, probe = detectorBaselinePass
 		for (const [target, value] of Object.entries(table)) {
 			const candidates = Array.isArray(value) ? value : [value];
 			const existing = existingTestFiles(root, candidates.filter((candidate) => typeof candidate === "string"));
-			const usable = existing.filter((testFile) => probe(root, testFile, options.timeoutMs));
+			const usable = existing.filter((testFile) => probeOnce(testFile));
 			if (usable.length > 0) mapping[target.replaceAll("\\", "/")] = usable;
 		}
 		const missing = targets.filter((target) => mapping[target] === undefined);
@@ -349,8 +480,8 @@ export function loadTestMap(root, options, targets, probe = detectorBaselinePass
 	for (const target of targets) {
 		const curated = staticTable[target] === undefined ? [] : (Array.isArray(staticTable[target]) ? staticTable[target] : [staticTable[target]]);
 		const combined = [...new Set([...curated, ...(derived[target] ?? [])])];
-		const existing = existingTestFiles(root, combined);
-		const usable = existing.filter((testFile) => probe(root, testFile, options.timeoutMs));
+			const existing = existingTestFiles(root, combined);
+			const usable = existing.filter((testFile) => probeOnce(testFile));
 		if (usable.length === 0) {
 			throw new EngineError("every mapped test file fails on unmutated sources for " + target + ": " + (existing.join(", ") || "<none>")
 				+ " (fix the detector or override with --test-map)");
@@ -415,10 +546,12 @@ export function createRandom(seed) {
  *
  * Without --max-mutants every generated mutant is planned. With a cap, the
  * selection is stratified: each file keeps its proportional share (largest
- * remainder), every file keeps at least one mutant, and the choice inside a file
- * is a seeded shuffle over the stable generation order. The plan order is then
- * interleaved so a time-budget cut still covers every file instead of finishing
- * one large file first.
+ * remainder), ties and leftover slots are broken by the seeded order, and the
+ * choice inside a file is a seeded shuffle over the stable generation order.
+ * The cap is a hard limit: plan.length <= maxMutants always holds, so a cap
+ * smaller than the number of target files leaves some files at zero mutants
+ * instead of overshooting. The plan order is then interleaved so a time-budget
+ * cut still covers every sampled file instead of finishing one large file first.
  *
  * @param entries - [{file, source, mutants}].
  * @param maxMutants - cap (0 = no cap).
@@ -436,36 +569,49 @@ export function planMutants(entries, maxMutants, seed) {
 		}
 		return copy;
 	};
-	if (maxMutants === 0) {
+	const total = entries.reduce((sum, entry) => sum + entry.mutants.length, 0);
+	if (maxMutants === 0 || total <= maxMutants) {
 		for (const entry of entries) for (const mutant of entry.mutants) planned.push({ file: entry.file, mutant });
 	} else {
-		const total = entries.reduce((sum, entry) => sum + entry.mutants.length, 0);
-		if (total <= maxMutants) {
-			for (const entry of entries) for (const mutant of entry.mutants) planned.push({ file: entry.file, mutant });
-		} else {
-			const quotas = entries.map((entry) => ({ entry, exact: (entry.mutants.length / total) * maxMutants }));
-			const allocated = quotas.map((quota) => Math.max(1, Math.floor(quota.exact)));
-			let assigned = allocated.reduce((sum, value) => sum + value, 0);
-			const order = quotas
-				.map((quota, index) => ({ index, remainder: quota.exact - Math.floor(quota.exact) }))
-				.sort((left, right) => right.remainder - left.remainder || left.index - right.index);
-			let cursor = 0;
-			while (assigned < maxMutants && order.length > 0) {
-				const slot = order[cursor % order.length];
-				if (allocated[slot.index] < quotas[slot.index].entry.mutants.length) {
-					allocated[slot.index]++;
-					assigned++;
-				}
-				cursor++;
-				if (cursor > maxMutants * order.length + order.length) break;
+		const seededOrder = shuffleSeeded(entries.map((entry, index) => index));
+		const rankOf = new Map(seededOrder.map((entryIndex, rank) => [entryIndex, rank]));
+		const quotas = entries.map((entry, index) => ({
+			index,
+			capacity: entry.mutants.length,
+			exact: (entry.mutants.length / total) * maxMutants,
+			allocated: 0
+		}));
+		let remaining = Math.min(maxMutants, total);
+		for (const quota of quotas) {
+			quota.allocated = Math.min(quota.capacity, Math.floor(quota.exact));
+			remaining -= quota.allocated;
+		}
+		const ranked = [...quotas].sort((left, right) => {
+			const leftRemainder = left.exact - Math.floor(left.exact);
+			const rightRemainder = right.exact - Math.floor(right.exact);
+			return rightRemainder - leftRemainder || rankOf.get(left.index) - rankOf.get(right.index);
+		});
+		// Largest-remainder pass: the seeded order breaks ties and also decides
+		// which files receive a slot when the cap is below the file count.
+		while (remaining > 0) {
+			let progressed = false;
+			for (const quota of ranked) {
+				if (remaining === 0) break;
+				if (quota.allocated >= quota.capacity) continue;
+				quota.allocated += 1;
+				remaining -= 1;
+				progressed = true;
 			}
-			quotas.forEach((quota, index) => {
-				const picked = shuffleSeeded(quota.entry.mutants.map((mutant, position) => ({ mutant, position })))
-					.sort((left, right) => left.position - right.position)
-					.slice(0, Math.min(allocated[index], quota.entry.mutants.length))
-					.map((item) => item.mutant);
-				for (const mutant of picked) planned.push({ file: quota.entry.file, mutant });
-			});
+			if (!progressed) break;
+		}
+		for (const quota of quotas) {
+			if (quota.allocated === 0) continue;
+			const entry = entries[quota.index];
+			const picked = shuffleSeeded(entry.mutants.map((mutant, position) => ({ mutant, position })))
+				.sort((left, right) => left.position - right.position)
+				.slice(0, quota.allocated)
+				.map((item) => item.mutant);
+			for (const mutant of picked) planned.push({ file: entry.file, mutant });
 		}
 	}
 	const buckets = new Map();
@@ -507,13 +653,34 @@ export function runnerFailure(result) {
 }
 
 /**
+ * Classify one detector run as a verdict or an engine error.
+ *
+ * A killed/survived verdict is only valid evidence when the runner actually
+ * executed tests: a timeout, a signal, a spawn failure or a runner-level error
+ * (missing test file, module that no longer loads) must never be counted as a
+ * kill or a survival. The error reason records why the verdict is missing.
+ *
+ * @param result - the spawnSync result of the detector run.
+ * @returns {{ status: "killed"|"survived"|"error", errorReason: string|null }}.
+ */
+export function classifyResult(result) {
+	const errorCode = result.error === undefined ? undefined : result.error.code;
+	if (errorCode === "ETIMEDOUT") return { status: "error", errorReason: "timeout" };
+	if (result.signal !== null && result.signal !== undefined) return { status: "error", errorReason: "signal" };
+	if (result.error !== undefined) return { status: "error", errorReason: "spawn" };
+	if (runnerFailure(result)) return { status: "error", errorReason: "runner" };
+	return { status: result.status === 0 ? "survived" : "killed", errorReason: null };
+}
+
+/**
  * Run one mutant and classify the result.
  *
  * The file is written mutated, the mapped tests run, then the original bytes are
  * restored and hashed again. A restoration mismatch is an engine error: the
  * engine must never report a score from a checkout it corrupted.
  *
- * @param context - sandbox, target file, test files, options.
+ * @param context - sandbox, target file, test files, options. context.spawn is
+ *   injectable for tests; production uses child_process.spawnSync.
  * @returns a mutant record plus the restored-byte verification.
  */
 export function runOneMutant(context, file, mutant, testFiles) {
@@ -523,8 +690,10 @@ export function runOneMutant(context, file, mutant, testFiles) {
 	const source = original.toString("utf8");
 	const mutated = applyMutant(source, mutant);
 	writeFileSync(absolute, mutated, "utf8");
+	const spawn = context.spawn ?? spawnSync;
 	const startedAt = process.hrtime.bigint();
 	let status;
+	let errorReason = null;
 	let exitCode = null;
 	let signal = null;
 	const childEnvironment = { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" };
@@ -532,7 +701,7 @@ export function runOneMutant(context, file, mutant, testFiles) {
 	// behave like a normal top-level run or every assertion is reported as skipped.
 	delete childEnvironment.NODE_TEST_CONTEXT;
 	try {
-		const result = spawnSync(process.execPath, ["--test", ...testFiles.map((testFile) => join(context.sandbox, testFile))], {
+		const result = spawn(process.execPath, ["--test", ...testFiles.map((testFile) => join(context.sandbox, testFile))], {
 			cwd: context.sandbox,
 			encoding: "utf8",
 			timeout: context.timeoutMs,
@@ -540,14 +709,14 @@ export function runOneMutant(context, file, mutant, testFiles) {
 			windowsHide: true,
 			maxBuffer: 32 * 1024 * 1024
 		});
-		exitCode = result.status;
-		signal = result.signal;
-		if (result.error !== undefined) status = "error";
-		else if (result.signal !== null) status = "error";
-		else if (runnerFailure(result)) status = "error";
-		else status = result.status === 0 ? "survived" : "killed";
-	} catch (cause) {
+		exitCode = result.status ?? null;
+		signal = result.signal ?? null;
+		const classified = classifyResult(result);
+		status = classified.status;
+		errorReason = classified.errorReason;
+	} catch {
 		status = "error";
+		errorReason = "exception";
 	} finally {
 		writeFileSync(absolute, original);
 		const restoredHash = hashBytes(readFileSync(absolute));
@@ -563,6 +732,7 @@ export function runOneMutant(context, file, mutant, testFiles) {
 		old: mutant.old,
 		new: mutant.new,
 		status,
+		errorReason,
 		testFile: testFiles.join(","),
 		durationMs: Math.round(durationMs * 100) / 100,
 		exitCode,
@@ -584,6 +754,13 @@ function emptyBucket() {
 /**
  * Run the whole mutation campaign.
  *
+ * The time budget starts after setup (target resolution, baseline probes,
+ * mutant generation and the sandbox copy): setup is reported as setupMs and
+ * never eats into the measured phase. A run is complete only when every
+ * planned mutant produced a killed/survived verdict, nothing was stopped by the
+ * budget, and the mode was not --report-only. Engine errors are excluded from
+ * the score and make the run incomplete and exit non-zero (2).
+ *
  * @param options - parsed CLI options.
  * @returns the report object and the process exit code.
  */
@@ -592,7 +769,11 @@ export function runCampaign(options) {
 	const root = options.root === undefined ? defaultRoot() : resolve(options.root);
 	const patterns = options.targets.length > 0 ? options.targets : DEFAULT_SCOPE_TARGETS[options.scope];
 	const targets = resolveTargets(root, patterns);
-	const mapped = loadTestMap(root, options, targets, options.reportOnly ? () => true : detectorBaselinePasses);
+	// Report-only and a zero budget execute no mutant at all, so probing every
+	// baseline detector would be wasted work: the mapping still filters missing
+	// test files, it just skips the spawn that proves the detector passes.
+	const baselineProbe = options.reportOnly || options.timeBudgetSeconds === 0 ? () => true : detectorBaselinePasses;
+	const mapped = loadTestMap(root, options, targets, baselineProbe);
 	const entries = [];
 	for (const file of targets) {
 		const source = readFileSync(join(root, file), "utf8");
@@ -613,7 +794,11 @@ export function runCampaign(options) {
 	}
 	const groups = {};
 	const mutantRecords = [];
+	// Setup ends here: the sandbox copy and baseline probes are not charged to
+	// the time budget, so --time-budget-seconds always measures mutant execution.
 	const sandbox = createSandbox(root);
+	const measureStartedAt = Date.now();
+	const setupMs = measureStartedAt - startedAt;
 	const budgetMs = options.timeBudgetSeconds * 1000;
 	let stoppedByBudget = false;
 	let processed = 0;
@@ -623,7 +808,7 @@ export function runCampaign(options) {
 	try {
 		for (const record of plan) {
 			if (options.reportOnly) break;
-			if (Date.now() - startedAt >= budgetMs) {
+			if (Date.now() - measureStartedAt >= budgetMs) {
 				stoppedByBudget = true;
 				break;
 			}
@@ -637,14 +822,15 @@ export function runCampaign(options) {
 			else bucket.errors++;
 			progress("[" + processed + "/" + plan.length + "] " + record.file + ":" + executed.line + " " + executed.operator + " " + executed.status + " (" + executed.durationMs + "ms)");
 			if (processed % 25 === 0) {
-				const elapsed = ((Date.now() - startedAt) / 1000).toFixed(1);
+				const elapsed = ((Date.now() - measureStartedAt) / 1000).toFixed(1);
 				progress("  ... " + processed + " mutants, " + elapsed + "s elapsed, " + (budgetMs / 1000 - elapsed) + "s budget left");
 			}
 		}
 	} finally {
 		sandbox.cleanup();
 	}
-	const skipped = options.reportOnly ? 0 : plan.length - processed;
+	const executeMs = Date.now() - measureStartedAt;
+	const skipped = plan.length - processed;
 	for (const bucket of Object.values(files)) {
 		bucket.skipped = options.reportOnly ? bucket.total : Math.max(0, bucket.total - bucket.executed);
 		bucket.score = scoreOf(bucket);
@@ -661,8 +847,17 @@ export function runCampaign(options) {
 	const scopeFailures = Object.entries(groups)
 		.filter(([scope, group]) => options.thresholds[scope] !== undefined && group.passed === false)
 		.map(([scope, group]) => scope + " " + group.score + "% < " + group.threshold + "%");
-	const complete = !stoppedByBudget && skipped === 0;
-	const engineErrors = Object.values(files).reduce((sum, bucket) => sum + bucket.errors, 0);
+	const engineErrors = mutantRecords.filter((record) => record.status === "error").length;
+	const errorReasons = {};
+	for (const record of mutantRecords) {
+		if (record.status !== "error") continue;
+		const reason = record.errorReason ?? "unknown";
+		errorReasons[reason] = (errorReasons[reason] ?? 0) + 1;
+	}
+	const complete = !options.reportOnly && !stoppedByBudget && skipped === 0 && processed === plan.length && engineErrors === 0;
+	const sampled = plan.length < generatedTotal || options.reportOnly;
+	const coverageRatio = generatedTotal === 0 ? 0 : Math.round((processed / generatedTotal) * 10000) / 100;
+	const durationMs = setupMs + executeMs;
 	const report = {
 		schemaVersion: 1,
 		generatedAt: new Date().toISOString(),
@@ -670,9 +865,12 @@ export function runCampaign(options) {
 		scope: options.scope,
 		seed: options.seed,
 		reportOnly: options.reportOnly,
+		requireComplete: options.requireComplete,
 		complete,
 		partial: !complete && !options.reportOnly,
 		stoppedByBudget,
+		sampled,
+		coverageRatio,
 		timeBudgetSeconds: options.timeBudgetSeconds,
 		timeoutMs: options.timeoutMs,
 		maxMutants: options.maxMutants,
@@ -681,7 +879,12 @@ export function runCampaign(options) {
 		generatedTotal,
 		plannedTotal: plan.length,
 		executedTotal: processed,
-		durationMs: Date.now() - startedAt,
+		skippedTotal: skipped,
+		engineErrors,
+		errorReasons,
+		setupMs,
+		executeMs,
+		durationMs,
 		thresholds: { ...options.thresholds },
 		groups,
 		files,
@@ -689,9 +892,23 @@ export function runCampaign(options) {
 		exitCode: 0
 	};
 	let exitCode = 0;
-	if (!options.reportOnly && scopeFailures.length > 0) exitCode = 1;
+	if (engineErrors > 0) exitCode = 2;
+	else if (options.requireComplete && !complete) exitCode = 2;
+	else if (!options.reportOnly && scopeFailures.length > 0) exitCode = 1;
 	report.exitCode = exitCode;
-	return { report, exitCode, scopeFailures, engineErrors, generatedTotal, plannedTotal: plan.length, executedTotal: processed, durationMs: report.durationMs };
+	return {
+		report,
+		exitCode,
+		scopeFailures,
+		engineErrors,
+		errorReasons,
+		generatedTotal,
+		plannedTotal: plan.length,
+		executedTotal: processed,
+		setupMs,
+		executeMs,
+		durationMs
+	};
 }
 
 /**
@@ -714,14 +931,20 @@ function printSummary(result, reportPath, generatedTotal) {
 	const groups = Object.entries(result.report.groups)
 		.map(([scope, group]) => scope + "=" + (group.score === undefined ? "n/a" : group.score + "%") + " (" + group.threshold + "%)")
 		.join(", ");
+	const state = result.report.complete ? "complete" : result.report.reportOnly ? "report-only" : "partial";
 	process.stdout.write("mutation: " + result.executedTotal + "/" + generatedTotal + " mutants executed"
 		+ "; " + groups
 		+ "; restore=verified"
-		+ "; " + (result.report.complete ? "complete" : "partial")
-		+ "; " + (result.durationMs / 1000).toFixed(1) + "s"
+		+ "; " + state
+		+ "; setup " + (result.setupMs / 1000).toFixed(1) + "s"
+		+ "; execute " + (result.executeMs / 1000).toFixed(1) + "s"
 		+ "\nreport: " + reportPath + "\n");
 	if (result.scopeFailures.length > 0) process.stdout.write("below threshold: " + result.scopeFailures.join(", ") + "\n");
-	if (result.engineErrors > 0) process.stdout.write("engine errors (excluded from the score): " + result.engineErrors + "\n");
+	if (result.engineErrors > 0) {
+		const reasons = Object.entries(result.errorReasons).map(([reason, count]) => reason + "=" + count).join(", ");
+		process.stdout.write("engine errors (excluded from the score): " + result.engineErrors + (reasons.length > 0 ? " (" + reasons + ")" : "") + "\n");
+	}
+	if (result.exitCode === 2 && result.engineErrors === 0) process.stdout.write("campaign incomplete under --require-complete\n");
 }
 
 /**
@@ -743,6 +966,8 @@ export function main(argv) {
 			+ "  [--test-map <json>] [--seed <n>] [--report <path>] [--report-only]\n"
 			+ "  [--max-mutants <n>] [--time-budget-seconds <n>] [--timeout-ms <n>]\n"
 			+ "  [--threshold-lib <pct>] [--threshold-scripts <pct>] [--root <dir>] [--quiet]\n"
+			+ "  [--require-complete]\n"
+			+ "Exit codes: 0 pass, 1 below threshold, 2 engine error or incomplete evidence.\n"
 			+ "Operators: " + MUTATION_OPERATOR_IDS.join(", ") + "\n");
 		return 0;
 	}

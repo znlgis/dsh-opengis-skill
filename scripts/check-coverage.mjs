@@ -16,15 +16,31 @@
  * tiny fully covered ones.
  *
  * Usage:
- *   node scripts/check-coverage.mjs [--json reports/coverage.json] [--no-enforce]
+ *   node scripts/check-coverage.mjs [--json <path>] [--tests <file...>] [--no-enforce] [--help]
+ *
+ * The expected file set is scanned from lib/*.js and scripts/*.mjs on disk, not
+ * derived from the coverage table: a new lib or script file that no test imports
+ * has no row at all, and the bidirectional diff fails the gate instead of letting
+ * the untested file slip through.
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Usage text printed by --help and after an argument error. */
+const USAGE = "Usage: node scripts/check-coverage.mjs [--json <path>] [--tests <file...>] [--no-enforce] [--help]";
+
+/** Thrown for malformed command lines; cli() turns it into exit code 2. */
+export class UsageError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "UsageError";
+  }
+}
 
 /** Per-directory floors and the aggregate floors. */
 export const POLICY = Object.freeze({
@@ -119,16 +135,59 @@ export function parseCoverage(rawText) {
 }
 
 /**
+ * Scan the expected covered file set from disk.
+ *
+ * Every lib/*.js and scripts/*.mjs is expected to appear in the coverage table;
+ * lib/*.d.ts declaration files are not executable code and are excluded by the
+ * ".js" extension filter. The scan is deliberately independent of the coverage
+ * output so a brand-new module that no test imports still fails the gate.
+ *
+ * @param cwd - repository root.
+ * @returns sorted expected keys such as "lib/catalog.js".
+ */
+export function expectedFiles(cwd) {
+  const files = [];
+  for (const [directory, extension] of [["lib", ".js"], ["scripts", ".mjs"]]) {
+    let entries;
+    try {
+      entries = readdirSync(join(cwd, directory), { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(extension)) continue;
+      files.push(directory + "/" + entry.name);
+    }
+  }
+  return files.sort();
+}
+
+/**
  * Apply the policy to the parsed coverage.
+ *
+ * When an expected file set is supplied it is diffed against the parsed rows in
+ * both directions: an expected file without a row means nothing imported it, and
+ * a row outside the expected set means the table describes a file the policy does
+ * not know about. Either mismatch fails the gate.
  *
  * @param parsed - parseCoverage() result.
  * @param policy - policy to apply, defaults to POLICY.
- * @returns {{ failures: string[], tables: object[], totals: object }}.
+ * @param expected - expected file keys, or undefined to skip the set check.
+ * @returns {{ failures: string[], tables: object[], totals: object, missingFiles: string[], unexpectedFiles: string[] }}.
  */
-export function evaluate(parsed, policy = POLICY) {
+export function evaluate(parsed, policy = POLICY, expected = undefined) {
   const failures = [];
   const tables = [];
+  const expectedSet = expected === undefined ? undefined : new Set(expected);
+  const rowKeys = new Set(parsed.rows.keys());
+  const missingFiles = [];
+  const unexpectedFiles = [];
   for (const [key, row] of [...parsed.rows.entries()].sort()) {
+    if (expectedSet !== undefined && !expectedSet.has(key)) {
+      unexpectedFiles.push(key);
+      failures.push(key + ": coverage row for a file outside the expected set");
+      continue;
+    }
     const floors = policy[row.section];
     if (floors === undefined) continue;
     for (const metric of METRICS) {
@@ -138,13 +197,20 @@ export function evaluate(parsed, policy = POLICY) {
     }
     tables.push({ key, line: row.line, branch: row.branch, funcs: row.funcs });
   }
+  if (expectedSet !== undefined) {
+    for (const key of [...expectedSet].sort()) {
+      if (rowKeys.has(key)) continue;
+      missingFiles.push(key);
+      failures.push(key + ": expected file has no coverage row (not imported by any test)");
+    }
+  }
   const totals = parsed.aggregate ?? { line: 0, branch: 0, funcs: 0 };
   for (const metric of METRICS) {
     if (totals[metric] < policy.aggregate[metric]) {
       failures.push("aggregate " + metric + " " + totals[metric] + "% < " + policy.aggregate[metric] + "%");
     }
   }
-  return { failures, tables, totals };
+  return { failures, tables, totals, missingFiles, unexpectedFiles };
 }
 
 /**
@@ -158,11 +224,17 @@ export function evaluate(parsed, policy = POLICY) {
  * @returns the spawnSync result.
  */
 export function defaultRun(cwd, args = ["--test", "--experimental-test-coverage"]) {
+  const env = { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" };
+  // node --test sets NODE_TEST_CONTEXT for nested runs; inheriting it makes the
+  // child think it reports through the parent protocol and print no coverage
+  // table, so the gate would see an empty report. mutate.mjs and compat-report.mjs
+  // strip it for the same reason.
+  delete env.NODE_TEST_CONTEXT;
   return spawnSync(process.execPath, args, {
     cwd,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" }
+    env
   });
 }
 
@@ -178,38 +250,83 @@ export function defaultWrite(file, data) {
 }
 
 /**
+ * Parse the command line strictly.
+ *
+ * "--tests" collects only the values up to the next flag, so a trailing
+ * "--json out.json" can never be swallowed as a test file. Missing values,
+ * empty --tests lists and unknown arguments are UsageErrors: the caller exits 2
+ * and writes nothing (never silently falling back to the default report path).
+ *
+ * @param args - arguments after the script path.
+ * @returns {{ jsonPath: string|undefined, testFiles: string[], enforce: boolean, help: boolean }}.
+ * @throws {UsageError} when an argument is missing a value, unknown or empty.
+ */
+export function parseArguments(args) {
+  const options = { jsonPath: undefined, testFiles: [], enforce: true, help: false };
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument === "--json") {
+      const value = args[index + 1];
+      if (value === undefined || value.startsWith("--")) throw new UsageError("--json requires a report path value");
+      options.jsonPath = value;
+      index += 1;
+    } else if (argument === "--tests") {
+      const start = options.testFiles.length;
+      while (index + 1 < args.length && !args[index + 1].startsWith("--")) {
+        options.testFiles.push(args[index + 1]);
+        index += 1;
+      }
+      if (options.testFiles.length === start) throw new UsageError("--tests requires at least one test file");
+    } else if (argument === "--no-enforce") {
+      options.enforce = false;
+    } else if (argument === "--help" || argument === "-h") {
+      options.help = true;
+    } else {
+      throw new UsageError("unknown argument: " + argument);
+    }
+  }
+  return options;
+}
+
+/**
  * Run the suite under coverage and gate it.
  *
  * The runner and the report sink are injectable so the gate itself stays
- * testable without recursively spawning the suite.
+ * testable without recursively spawning the suite. The expected file set comes
+ * from the test runner's injected list or from scanning lib/ and scripts/.
  *
- * @param options - { jsonPath, enforce, cwd, run, writeFile, log, error }.
+ * @param options - { jsonPath, testFiles, enforce, cwd, run, writeFile, log, error, expectedFiles }.
  * @returns exit code.
  */
 export function main(options = {}) {
   const cwd = options.cwd ?? root;
   const files = options.testFiles ?? [];
-  const run = options.run ?? ((cwdDirectory) => defaultRun(cwdDirectory, [
+  const run = options.run ?? ((cwdDirectory, testFiles = files) => defaultRun(cwdDirectory, [
     // No --test-coverage-include globs: Node 22 on the CI matrix expands them
     // differently and printed no table at all. Coverage is measured for the
     // whole run and the parser keeps only the lib/ and scripts/ sections.
     "--test",
     "--experimental-test-coverage",
-    ...files
+    ...testFiles
   ]));
   const write = options.writeFile ?? defaultWrite;
   const log = options.log ?? ((line) => console.log(line));
   const fail = options.error ?? ((line) => console.error(line));
-  const result = run(cwd);
+  const expected = options.expectedFiles ?? expectedFiles(cwd);
+  const result = run(cwd, files);
   const output = String(result.stdout ?? "") + String(result.stderr ?? "");
   const parsed = parseCoverage(output);
-  const verdict = evaluate(parsed);
+  const verdict = evaluate(parsed, POLICY, expected);
   if (parsed.rows.size === 0) verdict.failures.push("no coverage rows parsed from the test run");
   if (parsed.aggregate === undefined) verdict.failures.push("no aggregate coverage row parsed from the test run");
+  if (expected.length === 0) verdict.failures.push("no expected lib/*.js or scripts/*.mjs files found under " + cwd);
   const report = {
     generatedAt: new Date().toISOString(),
     policy: POLICY,
     exitCode: result.status,
+    expectedFiles: expected,
+    missingFiles: verdict.missingFiles,
+    unexpectedFiles: verdict.unexpectedFiles,
     files: Object.fromEntries([...parsed.rows.entries()]),
     totals: verdict.totals,
     failures: verdict.failures
@@ -239,14 +356,25 @@ export function main(options = {}) {
  * @returns exit code.
  */
 export function cli(args, deps = {}) {
-  const jsonIndex = args.indexOf("--json");
-  const testsIndex = args.indexOf("--tests");
-  const testFiles = testsIndex === -1 ? [] : args.slice(testsIndex + 1).filter((arg) => !arg.startsWith("--"));
+  const log = deps.log ?? ((line) => console.log(line));
+  const fail = deps.error ?? ((line) => console.error(line));
+  let options;
+  try {
+    options = parseArguments(args);
+  } catch (cause) {
+    fail("coverage gate: " + (cause instanceof Error ? cause.message : String(cause)));
+    fail(USAGE);
+    return 2;
+  }
+  if (options.help) {
+    log(USAGE);
+    return 0;
+  }
   return main({
     ...deps,
-    jsonPath: jsonIndex === -1 ? undefined : args[jsonIndex + 1],
-    testFiles,
-    enforce: !args.includes("--no-enforce")
+    jsonPath: options.jsonPath,
+    testFiles: options.testFiles,
+    enforce: options.enforce
   });
 }
 

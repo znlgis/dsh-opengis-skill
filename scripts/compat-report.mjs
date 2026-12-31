@@ -10,8 +10,10 @@
  *   node scripts/compat-report.mjs                     write docs/compatibility.md
  *   node scripts/compat-report.mjs --out <path>        write to an explicit file (tests)
  *   node scripts/compat-report.mjs --json              print the JSON summary to stdout
+ *   node scripts/compat-report.mjs --help              print usage
  *
- * Exit code: 1 when any suite is "fail", otherwise 0 ("not-run" is an honest
+ * Exit code: 1 when any suite is "fail", 2 for bad arguments (missing --out
+ * value, unknown flag; nothing is written), otherwise 0 ("not-run" is an honest
  * environment limitation, not a failure; the integration suite skips when no
  * Harness is installed).
  *
@@ -46,8 +48,31 @@ export const SUITES = [
 	{
 		file: "test/dsh-engines-range.test.mjs",
 		label: "版本区间守卫（engines.dsh）"
+	},
+	{
+		file: "test/dsh-tools-integration.test.mjs",
+		label: "真实 DSH 工具面集成"
+	},
+	{
+		file: "test/panel.test.mjs",
+		label: "设置面板状态与路由"
+	},
+	{
+		file: "test/client-panel.test.mjs",
+		label: "Web 客户端面板行为"
 	}
 ];
+
+/** Usage line printed by --help and after an argument error. */
+const USAGE = "Usage: node scripts/compat-report.mjs [--out <path>] [--json] [--help]";
+
+/** Thrown for malformed command lines; cli() turns it into exit code 2. */
+export class UsageError extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "UsageError";
+	}
+}
 
 /**
  * Read one "--name value" option.
@@ -59,6 +84,37 @@ export const SUITES = [
 export function readOption(args, name) {
 	const index = args.indexOf(name);
 	return index === -1 ? undefined : args[index + 1];
+}
+
+/**
+ * Parse the command line strictly.
+ *
+ * --out must carry a non-flag value; unknown flags and missing values throw
+ * UsageError so the CLI exits non-zero without falling back to the default
+ * docs/compatibility.md path or writing any file.
+ *
+ * @param args - arguments after the script path.
+ * @returns {{ out: string|undefined, json: boolean, help: boolean }}.
+ * @throws {UsageError} when an option is missing its value or unknown.
+ */
+export function parseArguments(args) {
+	const options = { out: undefined, json: false, help: false };
+	for (let index = 0; index < args.length; index += 1) {
+		const argument = args[index];
+		if (argument === "--out") {
+			const value = args[index + 1];
+			if (value === undefined || value.startsWith("--")) throw new UsageError("--out requires a path value");
+			options.out = value;
+			index += 1;
+		} else if (argument === "--json") {
+			options.json = true;
+		} else if (argument === "--help" || argument === "-h") {
+			options.help = true;
+		} else {
+			throw new UsageError("unknown argument: " + argument);
+		}
+	}
+	return options;
 }
 
 /**
@@ -114,7 +170,25 @@ export function runSuite(suite, options = {}) {
 	});
 	const durationMs = now() - startedAt;
 	const counts = parseTap(result.stdout);
+	// Only a failure to start the child is "not-run". A timeout (spawnSync reports
+	// ETIMEDOUT together with the SIGTERM it sent) or any other signal is a real
+	// failure: the suite was attempted and did not finish.
 	if (result.error !== undefined) {
+		const code = result.error.code;
+		if (code === "ETIMEDOUT") {
+			return {
+				...suite,
+				command,
+				status: "fail",
+				exitCode: null,
+				counts,
+				durationMs,
+				reason: "测试进程超时: " + String(result.error.message ?? "ETIMEDOUT") + (result.signal == null ? "" : "（信号 " + result.signal + "）")
+			};
+		}
+		if (result.signal !== null && result.signal !== undefined) {
+			return { ...suite, command, status: "fail", exitCode: null, counts, durationMs, reason: "测试进程被信号终止: " + result.signal };
+		}
 		return {
 			...suite,
 			command,
@@ -122,10 +196,10 @@ export function runSuite(suite, options = {}) {
 			exitCode: null,
 			counts,
 			durationMs,
-			reason: "无法启动测试进程: " + String(result.error.code ?? result.error.message)
+			reason: "无法启动测试进程: " + String(code ?? result.error.message)
 		};
 	}
-	if (result.signal !== null) {
+	if (result.signal !== null && result.signal !== undefined) {
 		return { ...suite, command, status: "fail", exitCode: null, counts, durationMs, reason: "测试进程被信号终止: " + result.signal };
 	}
 	const exitCode = result.status;
@@ -267,15 +341,27 @@ export function buildReport(options = {}) {
  * @returns the exit code.
  */
 export function cli(args, options = {}) {
-	const json = args.includes("--json");
+	const log = options.log ?? ((line) => console.log(line));
+	const fail = options.error ?? ((line) => console.error(line));
+	let parsed;
+	try {
+		parsed = parseArguments(args);
+	} catch (cause) {
+		fail("compat-report: " + (cause instanceof Error ? cause.message : String(cause)));
+		fail(USAGE);
+		return 2;
+	}
+	if (parsed.help) {
+		log(USAGE);
+		return 0;
+	}
+	const json = parsed.json;
 	const reportRoot = options.root ?? root;
-	const out = resolve(readOption(args, "--out") ?? join(reportRoot, "docs", "compatibility.md"));
+	const out = resolve(parsed.out ?? join(reportRoot, "docs", "compatibility.md"));
 	const write = options.write ?? ((file, text) => {
 		mkdirSync(dirname(file), { recursive: true });
 		writeFileSync(file, text, "utf8");
 	});
-	const log = options.log ?? ((line) => console.log(line));
-	const fail = options.error ?? ((line) => console.error(line));
 	const report = (options.buildReport ?? buildReport)(options);
 	let exitCode = 0;
 	try {

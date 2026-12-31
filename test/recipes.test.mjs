@@ -57,6 +57,7 @@ test("library aliases are unique and resolve to one canonical id", () => {
 	}
 	assert.equal(resolveLibraryName("GDAL"), "gdal");
 	assert.equal(resolveLibraryName("ogr2ogr"), "gdal");
+	assert.equal(resolveLibraryName("ogrinfo"), "gdal");
 	assert.equal(resolveLibraryName("qgis_process"), "qgis");
 	assert.equal(resolveLibraryName("GeoServer REST"), "geoserver");
 	assert.equal(resolveLibraryName("maplibre native"), "maplibre-native");
@@ -72,11 +73,14 @@ test("library aliases are unique and resolve to one canonical id", () => {
 
 test("binary ownership is derived from recipes", () => {
 	assert.deepEqual(librariesOfBinary("ogr2ogr"), ["gdal"]);
+	assert.deepEqual(librariesOfBinary("ogrinfo"), ["gdal"]);
 	assert.deepEqual(librariesOfBinary("qgis_process"), ["qgis"]);
 	assert.deepEqual(librariesOfBinary("not-a-binary"), []);
 	assert.equal(isRecipeBinary("gdalwarp"), true);
+	assert.equal(isRecipeBinary("ogrinfo"), true);
 	assert.equal(isRecipeBinary("ls"), false);
 	assert.ok(recipeBinaries().includes("gdalinfo"));
+	assert.ok(recipeBinaries().includes("ogrinfo"));
 	assert.ok(recipeBinaries().includes("qgis_process"));
 });
 
@@ -170,6 +174,34 @@ test("library mentions respect ASCII word boundaries and prefer the longest alia
 	const via = matchLibraries("通过 QGIS 做缓冲区");
 	assert.equal(via[0].imperative, true);
 	assert.deepEqual(matchLibraries(""), []);
+});
+
+test("backtick designations are imperative while stray backslash/x/6/0 characters are not", () => {
+	const backtick = String.fromCharCode(96);
+	assert.equal(matchLibraries("用 " + backtick + "gdalwarp -t_srs EPSG:3857" + backtick + " 重投影")[0].imperative, true);
+	assert.equal(matchLibraries("用 " + backtick + "GDAL" + backtick + " 转换")[0].imperative, true);
+	assert.equal(matchLibraries("用 " + backtick + "qgis_process list --json" + backtick + " 看看")[0].imperative, true);
+	// The old character class [\x60"'] matched the literal characters \ x 6 0
+	// instead of a backtick; a bare digit/letter after 用 must not designate.
+	assert.equal(matchLibraries("用 0 gdal 转换")[0].imperative, false);
+	assert.equal(matchLibraries("用 6 qgis 转换")[0].imperative, false);
+	assert.equal(matchLibraries("用 x gdal 转换")[0].imperative, false);
+	assert.equal(matchLibraries("用 \\x60 gdal 转换")[0].imperative, false);
+});
+
+test("negated library mentions are flagged and never imperative", () => {
+	const negated = matchLibraries("不用 geoserver，用 gdal");
+	assert.deepEqual(negated.map((match) => [match.library, match.imperative, match.negated]), [
+		["geoserver", false, true],
+		["gdal", true, false]
+	]);
+	assert.deepEqual(matchLibraries("别用 QGIS 做缓冲区").map((match) => [match.library, match.imperative, match.negated]), [["qgis", false, true]]);
+	assert.deepEqual(matchLibraries("不要用 QGIS").map((match) => match.negated), [true]);
+	assert.deepEqual(matchLibraries("为什么不用 QGIS？").map((match) => match.negated), [true]);
+	// A-not-A questions ("能不能用/可不可以") are requests, not negations.
+	assert.deepEqual(matchLibraries("能不能用 QGIS 做？").map((match) => [match.library, match.imperative, match.negated]), [["qgis", true, false]]);
+	// A negated first mention followed by a positive one still designates the latter.
+	assert.equal(matchLibraries("不用 QGIS，改用 GDAL").find((match) => match.library === "gdal").imperative, true);
 });
 
 test("containsTerm applies boundaries only to Latin terms", () => {

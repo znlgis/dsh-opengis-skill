@@ -7,8 +7,8 @@
 
 | 项 | 值 |
 | --- | --- |
-| 生成时间 | 2026-12-31T15:14:00.230Z（UTC） |
-| 包版本 | `0.9.0` |
+| 生成时间 | 2026-12-31T19:43:28.978Z（UTC） |
+| 包版本 | `1.0.0` |
 | 报告脚本版本 | 1（`scripts/compat-report.mjs`） |
 | Node | v26.15.1 |
 | 平台 | win32 x64 |
@@ -18,9 +18,12 @@
 
 | 测试文件 | 说明 | 命令 | 退出码 | 通过 | 失败 | 跳过 | 耗时 | 判定 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `test/dsh-contract.test.mjs` | skill 注册表契约回归 | `node --test --test-reporter=tap test/dsh-contract.test.mjs` | 0 | 8 | 0 | 0 | 202 ms | pass |
-| `test/dsh-integration.test.mjs` | 真实 DSH 注册表集成 | `node --test --test-reporter=tap test/dsh-integration.test.mjs` | 0 | 1 | 0 | 0 | 361 ms | pass |
-| `test/dsh-engines-range.test.mjs` | 版本区间守卫（engines.dsh） | `node --test --test-reporter=tap test/dsh-engines-range.test.mjs` | 0 | 1 | 0 | 0 | 315 ms | pass |
+| `test/dsh-contract.test.mjs` | skill 注册表契约回归 | `node --test --test-reporter=tap test/dsh-contract.test.mjs` | 0 | 9 | 0 | 0 | 331 ms | pass |
+| `test/dsh-integration.test.mjs` | 真实 DSH 注册表集成 | `node --test --test-reporter=tap test/dsh-integration.test.mjs` | 0 | 7 | 0 | 0 | 896 ms | pass |
+| `test/dsh-engines-range.test.mjs` | 版本区间守卫（engines.dsh） | `node --test --test-reporter=tap test/dsh-engines-range.test.mjs` | 0 | 5 | 0 | 0 | 467 ms | pass |
+| `test/dsh-tools-integration.test.mjs` | 真实 DSH 工具面集成 | `node --test --test-reporter=tap test/dsh-tools-integration.test.mjs` | 0 | 1 | 0 | 0 | 5780 ms | pass |
+| `test/panel.test.mjs` | 设置面板状态与路由 | `node --test --test-reporter=tap test/panel.test.mjs` | 0 | 22 | 0 | 0 | 384 ms | pass |
+| `test/client-panel.test.mjs` | Web 客户端面板行为 | `node --test --test-reporter=tap test/client-panel.test.mjs` | 0 | 16 | 0 | 0 | 4618 ms | pass |
 
 ## 判定口径
 
@@ -30,5 +33,5 @@
 
 ## 汇总
 
-共 3 个证据套件：3 个 pass，0 个未 pass。
+共 6 个证据套件：6 个 pass，0 个未 pass。
 

@@ -44,6 +44,57 @@ export function defaultSink() {
 	return { log: (line) => console.log(line), error: (line) => console.error(line) };
 }
 
+const USAGE = "Usage: node scripts/check-citations.mjs [--strict] [--help]";
+
+/** Thrown for malformed command lines; cli() turns it into exit code 2. */
+export class UsageError extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "UsageError";
+	}
+}
+
+/**
+ * Parse the command line strictly.
+ *
+ * @param args - arguments after the script path.
+ * @returns {{ strict: boolean, help: boolean }}.
+ * @throws {UsageError} when an unknown flag or positional argument is given.
+ */
+export function parseArguments(args) {
+	const options = { strict: false, help: false };
+	for (const argument of args) {
+		if (argument === "--strict") options.strict = true;
+		else if (argument === "--help" || argument === "-h") options.help = true;
+		else throw new UsageError("unknown argument: " + argument);
+	}
+	return options;
+}
+
+/**
+ * CLI entry: parse arguments, print usage or run the citation check.
+ *
+ * @param args - arguments after the script path.
+ * @param options - injectable root and sink for tests.
+ * @returns the process exit code.
+ */
+export function cli(args, options = {}) {
+	const out = options.out ?? defaultSink();
+	let parsed;
+	try {
+		parsed = parseArguments(args);
+	} catch (cause) {
+		out.error("check-citations: " + (cause instanceof Error ? cause.message : String(cause)));
+		out.error(USAGE);
+		return 2;
+	}
+	if (parsed.help) {
+		out.log(USAGE);
+		return 0;
+	}
+	return run(options.root ?? root, parsed.strict, out);
+}
+
 export function run(repositoryRoot, strict, out) {
 	const assetsRoot = join(repositoryRoot, "assets");
 	const adaptationRoot = join(repositoryRoot, ADAPTATION_DIRECTORY);
@@ -72,5 +123,5 @@ export function run(repositoryRoot, strict, out) {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	process.exitCode = run(root, process.argv.includes("--strict"), defaultSink());
+	process.exitCode = cli(process.argv.slice(2));
 }

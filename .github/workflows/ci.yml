@@ -8,12 +8,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -22,6 +23,8 @@ jobs:
             node: 22
           - os: ubuntu-latest
             node: 24
+          - os: ubuntu-latest
+            node: 26
           - os: windows-latest
             node: 24
     steps:
@@ -30,29 +33,31 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ matrix.node }}
-      - run: npm run validate
-      - run: npm run check:adaptations
-      - run: npm run check:citations
+      # One entry point: the same gate developers run locally. It covers
+      # validate, check:adaptations, check:citations, the test suite,
+      # check:rules and check:coverage, so CI can no longer drift from
+      # `npm run check` by forgetting a step.
+      - run: npm run check
       - run: npm run diagnose
-      - run: npm test
-      - run: npm run check:coverage
       - run: npm pack --dry-run
 
   mutation:
-    # Mutation testing is slow and deterministic; one Linux job keeps it off the
-    # three-OS matrix while still gating every push. The run is bounded by the
-    # engine's own time budget, and the report is uploaded as evidence.
+    # Mutation testing is slow and deterministic; one Linux job keeps it off
+    # the four-OS matrix while still gating every push. The run uses a bounded
+    # sample and --require-complete so a budget-truncated or engine-error run
+    # fails instead of silently passing on partial evidence.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       # Pinned release tags: checkout v4.2.2, setup-node v4.4.0.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      # 120 mutants at the measured ~5s/mutant is ~10 minutes, so this run
-      # finishes instead of degrading to a partial sample.
-      - run: npm run mutate -- --max-mutants 120 --time-budget-seconds 900
+      # 120 mutants at the measured ~2-5s/mutant (setup excluded from the
+      # budget) finishes well inside the 900s budget and fails on any
+      # truncation, engine error or below-threshold score.
+      - run: npm run mutate -- --max-mutants 120 --time-budget-seconds 900 --require-complete
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -62,6 +67,7 @@ jobs:
 
   sync:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -80,4 +86,4 @@ jobs:
           fetch-depth: 1
           sparse-checkout: gis
           persist-credentials: false
-      - run: npm run sync:check -- --from upstream
+      - run: npm run sync:check -- --from upstream --expected-commit "${{ steps.upstream-commit.outputs.commit }}"

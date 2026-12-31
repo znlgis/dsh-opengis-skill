@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createIntentStore, isFollowUpQuestion, isShortContinue, normalizeTaskText, resolveLibraryName, sessionKeyOf, taskFingerprint } from "../lib/intent.js";
+import { resolveDesignatedLibrary } from "../lib/advisor.js";
+import { createIntentStore, isFollowUpQuestion, isShortContinue, messageTextOf, normalizeTaskText, resolveLibraryName, sessionKeyOf, taskFingerprint } from "../lib/intent.js";
 
 const agent = { id: "session-1", session: { id: "session-1", header: { origin: undefined } } };
 
@@ -28,6 +29,18 @@ test("task fingerprint is stable over normalized text", () => {
 	assert.equal(isFollowUpQuestion("用 GDAL 转换，为什么？"), false);
 	assert.equal(isFollowUpQuestion("帮我转换"), false);
 	assert.equal(isFollowUpQuestion(""), false);
+	// A negated mention in a question is not a command ("为什么不用 QGIS？").
+	assert.equal(isFollowUpQuestion("为什么不用 QGIS？"), true);
+	assert.equal(isFollowUpQuestion("为什么不能用 QGIS？"), true);
+	assert.equal(isFollowUpQuestion("不用 QGIS 可以吗？"), true);
+	// A-not-A requests still read as commands, not as negations.
+	assert.equal(isFollowUpQuestion("能不能用 QGIS 做？"), false);
+	// Short confirmation variants stay covered after de-duplication.
+	assert.equal(isShortContinue("执行"), true);
+	assert.equal(isShortContinue("执行吧"), true);
+	assert.equal(isShortContinue("开始"), true);
+	assert.equal(isShortContinue("好"), true);
+	assert.equal(isShortContinue("好吧"), true);
 });
 
 test("session keys are derived from agent, session or string", () => {
@@ -60,6 +73,14 @@ test("a confirmed plan is recorded per session and can be matched", () => {
 	assert.equal(store.matches(agent, { libraries: ["qgis"], binaries: [] }).ok, false);
 	assert.equal(store.matches(agent, { libraries: [], binaries: ["gdalwarp"] }).ok, false);
 	assert.equal(store.matches(agent, { libraries: ["qgis"], binaries: ["ogr2ogr"] }).ok, false);
+	assert.equal(store.matches(agent, { libraries: ["qgis"], binaries: ["ogr2ogr"] }).reason, "different-library");
+	// A call mixing a confirmed binary with another GIS library is rejected.
+	assert.equal(store.matches(agent, { libraries: ["gdal", "postgis"], binaries: ["ogr2ogr", "psql"] }).ok, false);
+	assert.equal(store.matches(agent, { libraries: ["gdal", "postgis"], binaries: ["ogr2ogr", "psql"] }).reason, "different-library");
+	// Foreign binaries are rejected even when the reported libraries only name the confirmed one.
+	assert.equal(store.matches(agent, { libraries: ["gdal"], binaries: ["ogr2ogr", "psql"] }).reason, "different-library");
+	// Calling with several binaries of the same library is fine.
+	assert.equal(store.matches(agent, { libraries: ["gdal"], binaries: ["ogr2ogr", "gdalwarp"] }).ok, true);
 	assert.equal(store.matches("nope", { libraries: ["gdal"], binaries: [] }).reason, "no-confirmed-plan");
 	// A direct plan records its status.
 	const direct = store.record(agent, { task: "重投影", library: "gdal", skill: "gdal", binaries: {}, usage: "gdalwarp -t_srs EPSG:3857 in.tif out.tif", status: "direct" });
@@ -95,6 +116,41 @@ test("new tasks, changed library/usage invalidate; short confirmations and follo
 	const newTask = store.noteUserMessage(agent, "把 tif 镶嵌成一张大图");
 	assert.equal(newTask.reason, "new-task");
 	assert.equal(store.size, 0);
+});
+
+test("pure follow-ups keep the plan even when they mention another library", () => {
+	const store = createIntentStore();
+	store.record(agent, { task: "把 shp 转 GPKG", library: "gdal", skill: "gdal", usage: "ogr2ogr -f GPKG out.gpkg in.shp", binaries: { ogr2ogr: "C:/ogr2ogr.exe" }, status: "confirmed" });
+	const whyNot = store.noteUserMessage(agent, "为什么不用 QGIS？");
+	assert.equal(whyNot.kept, true);
+	assert.equal(whyNot.reason, "follow-up");
+	assert.equal(store.get(agent)?.library, "gdal");
+	// Negated mentions never count as designating a library.
+	assert.deepEqual(resolveDesignatedLibrary("不用 QGIS", null), { library: null, source: "none", unknown: null, ambiguous: false, candidates: [] });
+	assert.equal(resolveDesignatedLibrary("别用 QGIS，用 GDAL 转换", null).library, "gdal");
+	assert.equal(resolveDesignatedLibrary("不要用 QGIS 做缓冲区", null).library, null);
+	assert.equal(resolveDesignatedLibrary("为什么不用 QGIS？", null).library, null);
+	assert.equal(store.noteUserMessage(agent, "为什么不用 QGIS？").kept, true);
+	// Explicit imperative switches still invalidate the plan.
+	const switched = store.noteUserMessage(agent, "改用 QGIS 做缓冲区");
+	assert.equal(switched.kept, false);
+	assert.equal(switched.reason, "library-changed");
+	assert.equal(store.size, 0);
+	store.record(agent, { task: "把 shp 转 GPKG", library: "gdal", skill: "gdal", usage: "ogr2ogr -f GPKG out.gpkg in.shp", binaries: {}, status: "confirmed" });
+	const switched2 = store.noteUserMessage(agent, "换成 QGIS 做缓冲区");
+	assert.equal(switched2.reason, "library-changed");
+	store.record(agent, { task: "把 shp 转 GPKG", library: "gdal", skill: "gdal", usage: "ogr2ogr -f GPKG out.gpkg in.shp", binaries: {}, status: "confirmed" });
+	const switched3 = store.noteUserMessage(agent, "用 QGIS 做缓冲区");
+	assert.equal(switched3.reason, "library-changed");
+});
+
+test("messageTextOf extracts text from user message payloads", () => {
+	assert.equal(messageTextOf("hello"), "hello");
+	assert.equal(messageTextOf({ role: "user", content: [{ type: "text", text: "把 shp 转 GPKG" }, { type: "image", url: "x" }] }), "把 shp 转 GPKG");
+	assert.equal(messageTextOf([{ type: "text", text: "a" }, null, "raw", { type: "text", text: "b" }]), "ab");
+	assert.equal(messageTextOf({ content: [] }), "");
+	assert.equal(messageTextOf(undefined), "");
+	assert.equal(messageTextOf({ content: [{ type: "text", text: 7 }] }), "");
 });
 
 test("the store is bounded and old sessions are evicted", () => {

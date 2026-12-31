@@ -83,11 +83,51 @@ export function formatReport(report, human) {
  * @param options - injectable diagnose and output sink for tests.
  * @returns the exit code.
  */
+const USAGE = "Usage: node scripts/diagnose.mjs [--human] [--help]";
+
+/** Thrown for malformed command lines; cli() turns it into exit code 2. */
+export class UsageError extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "UsageError";
+	}
+}
+
+/**
+ * Parse the command line strictly.
+ *
+ * @param args - arguments after the script path.
+ * @returns {{ human: boolean, help: boolean }}.
+ * @throws {UsageError} when an unknown flag or positional argument is given.
+ */
+export function parseArguments(args) {
+	const options = { human: false, help: false };
+	for (const argument of args) {
+		if (argument === "--human") options.human = true;
+		else if (argument === "--help" || argument === "-h") options.help = true;
+		else throw new UsageError("unknown argument: " + argument);
+	}
+	return options;
+}
+
 export function cli(args, options = {}) {
-	const inspect = options.diagnose ?? diagnose;
 	const write = options.log ?? ((line) => console.log(line));
+	const fail = options.error ?? ((line) => console.error(line));
+	let parsed;
+	try {
+		parsed = parseArguments(args);
+	} catch (cause) {
+		fail("diagnose: " + (cause instanceof Error ? cause.message : String(cause)));
+		fail(USAGE);
+		return 2;
+	}
+	if (parsed.help) {
+		write(USAGE);
+		return 0;
+	}
+	const inspect = options.diagnose ?? diagnose;
 	const report = inspect();
-	write(formatReport(report, args.includes("--human")));
+	write(formatReport(report, parsed.human));
 	return report.healthy ? 0 : 1;
 }
 

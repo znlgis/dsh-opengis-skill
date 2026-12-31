@@ -32,6 +32,8 @@ test("option labels and recommended suffix handling are stable", () => {
 	assert.equal(REMEMBER_ID, "opengis-remember");
 	assert.equal(stripRecommended("采用主选：GDAL/OGR（gdal） (Recommended)"), "采用主选：GDAL/OGR（gdal）");
 	assert.equal(stripRecommended("取消"), "取消");
+	assert.equal(stripRecommended(undefined), "");
+	assert.equal(stripRecommended(null), "");
 	assert.equal(primaryLabel(decision.selected), "采用主选：GDAL/OGR（gdal） (Recommended)");
 	assert.equal(alternativeLabel(decision.alternatives[0]), "备选：GeoPandas（geopandas）");
 	assert.equal(switchLabel(decision.alternatives[0]), "改用其他库：GeoPandas（geopandas）");
@@ -54,6 +56,21 @@ test("detail markdown carries task, choice, evidence, usage, alternatives and sk
 	const long = buildDetail(decision, 40);
 	assert.ok(long.length <= 40);
 	assert.ok(long.endsWith("…"));
+	assert.equal(buildDetail(decision, 0), "");
+	// Sparse decisions and missing optional fields still render without crashing.
+	const sparseDetail = buildDetail({ request: {}, selected: null, alternatives: [], missing: [], blockers: [], risks: [] });
+	assert.match(sparseDetail, /\*\*任务\*\*：\(未提供任务描述\)/u);
+	const noSelectedFields = buildDetail({ request: { task: "t" }, selected: { library: "x", label: "X", skill: "s", mode: "cli", binaries: {}, env: {}, usage: "u" }, environment: { x: { found: false, source: "missing", version: null, path: null } }, alternatives: [], missing: [{ library: "x", label: "X", binaries: [], pythonModules: [], nodeModules: [], checked: [] }], blockers: [], risks: [] });
+	assert.match(noSelectedFields, /来源|未找到/u);
+	assert.match(noSelectedFields, /已检查位置：PATH、常见安装目录/u);
+	// A python/node selection renders interpreter and dependency evidence.
+	const pythonDetail = buildDetail({ ...decision, selected: { ...decision.selected, mode: "python", binaries: {}, python: { interpreter: "C:/Python/python.exe", module: "geopandas", version: "1.2.0" } } });
+	assert.match(pythonDetail, /Python：C:\/Python\/python\.exe 模块 geopandas v1\.2\.0/u);
+	const nodeDetail = buildDetail({ ...decision, selected: { ...decision.selected, mode: "node", binaries: {}, node: { module: "leaflet", version: "1.9.4" } } });
+	assert.match(nodeDetail, /Node 依赖：leaflet 1\.9\.4/u);
+	// Three backticks in content escalate the fence to four.
+	const tickHeavy = buildDetail({ ...decision, selected: { ...decision.selected, usage: "cmd ```triple``` tail" } });
+	assert.ok(tickHeavy.includes("```` cmd ```triple``` tail ````"), "nested triple backticks use a four-backtick fence");
 	// Missing flow includes checked locations and install hints.
 	const missingDetail = buildDetail(missingDecision);
 	assert.match(missingDetail, /缺失项/u);
@@ -124,7 +141,14 @@ test("classifyLabel and parseConfirmationAnswer map labels to outcomes", () => {
 	const noAnswer = parseConfirmationAnswer({ answers: [{ id: "other", selected: ["x"] }] }, decision);
 	assert.equal(noAnswer.outcome, "skipped");
 	assert.equal(parseConfirmationAnswer(undefined, decision).outcome, "skipped");
-	assert.equal(parseConfirmationAnswer({ answers: [{ id: QUESTION_ID, custom: "C:/OSGeo4W" }] }, decision).outcome, "fill-path");
+	// A non-missing card offers no fill-path option: custom text is only a note and never a path.
+	const customOnly = parseConfirmationAnswer({ answers: [{ id: QUESTION_ID, custom: "C:/OSGeo4W" }] }, decision);
+	assert.equal(customOnly.outcome, "skipped");
+	assert.equal(customOnly.custom, "C:/OSGeo4W");
+	assert.equal(customOnly.path, undefined);
+	const strayFillLabel = parseConfirmationAnswer({ answers: [{ id: QUESTION_ID, selected: [OPTION.FILL_PATH], custom: "C:/OSGeo4W" }] }, decision);
+	assert.equal(strayFillLabel.outcome, "skipped");
+	assert.equal(strayFillLabel.path, undefined);
 	const customPrimary = parseConfirmationAnswer({ answers: [{ id: QUESTION_ID, selected: [primaryLabel(decision.selected)], custom: "补充说明" }] }, decision);
 	assert.equal(customPrimary.outcome, "primary");
 	assert.equal(customPrimary.custom, "补充说明");
@@ -142,6 +166,86 @@ test("classifyLabel and parseConfirmationAnswer map labels to outcomes", () => {
 	assert.equal(missingSelectFill.path, "D:/QGIS");
 	const unknown = parseConfirmationAnswer({ answers: [{ id: QUESTION_ID, selected: ["???"] }] }, decision);
 	assert.equal(unknown.outcome, "unknown");
+	// Missing flow keeps the fill-path behaviour, including the empty-custom case.
+	const emptyCustomFill = parseConfirmationAnswer({ answers: [{ id: QUESTION_ID, selected: [], custom: "   " }] }, missingDecision);
+	assert.equal(emptyCustomFill.outcome, "fill-path");
+	assert.equal(emptyCustomFill.path, "");
+	const missingSelectFillNoCustom = parseConfirmationAnswer({ answers: [{ id: QUESTION_ID, selected: [OPTION.FILL_PATH] }] }, missingDecision);
+	assert.equal(missingSelectFillNoCustom.outcome, "fill-path");
+	assert.equal(missingSelectFillNoCustom.path, "");
+});
+
+test("detail markdown keeps task, path and usage backticks inert and truncation balanced", () => {
+	const TICK = String.fromCharCode(96);
+	const tricky = {
+		...decision,
+		request: { task: "把 " + TICK + "shp" + TICK + " 转 GPKG\n并核对 \"引号\"", library: null, usage: null },
+		selected: {
+			...decision.selected,
+			binaries: { ogr2ogr: "C:/weird " + TICK + "path" + TICK + "/bin/ogr2ogr.exe" },
+			env: { GDAL_DATA: "C:/a" + TICK + "b" },
+			usage: "ogr2ogr -f GPKG " + TICK + "out" + TICK + ".gpkg in.shp",
+			why: ["理由包含 " + TICK + "反引号" + TICK + " 与\n换行"]
+		},
+		blockers: ["阻塞 " + TICK + "x" + TICK + "\n换行"],
+		risks: ["风险 " + TICK + "y" + TICK]
+	};
+	const detail = buildDetail(tricky);
+	// Every literal backtick from untrusted text is escaped; only balanced code spans remain.
+	const escaped = "\\" + TICK;
+	assert.ok(detail.includes("**任务**：把 " + escaped + "shp" + escaped + " 转 GPKG 并核对"), detail);
+	assert.equal(detail.includes("\n"), true);
+	assert.ok(detail.includes(TICK + "ogr2ogr" + TICK + " → C:/weird " + escaped + "path" + escaped + "/bin/ogr2ogr.exe"), detail);
+	assert.ok(detail.includes(TICK + TICK + " ogr2ogr -f GPKG " + TICK + "out" + TICK + ".gpkg in.shp " + TICK + TICK), "usage with a backtick uses a double-backtick span");
+	assert.ok(detail.includes(TICK + TICK + " GDAL_DATA=C:/a" + TICK + "b " + TICK + TICK), "env values with backticks use a double-backtick span");
+	// Parse backtick runs outside escapes: a run of N backticks closes only a span opened by N.
+	const balanced = (text) => {
+		const stripped = text.split(escaped).join("");
+		const runs = stripped.match(new RegExp(TICK + "+", "gu")) ?? [];
+		let open = null;
+		for (const run of runs) {
+			if (open === null) open = run.length;
+			else if (open === run.length) open = null;
+		}
+		return open === null;
+	};
+	assert.equal(balanced(detail), true, "all inline-code spans must be balanced: " + detail);
+	// Truncation never exceeds the budget and never cuts inside a code span.
+	for (const budget of [1, 5, 12, 30, 40, 80, 150, 400]) {
+		const cut = buildDetail(tricky, budget);
+		assert.ok(cut.length <= budget, "budget " + budget + " returned " + cut.length);
+		if (detail.length > budget) assert.ok(cut.endsWith("…"));
+		assert.equal(balanced(cut.slice(0, -1)), true, "budget " + budget + " cut inside an inline-code span: " + JSON.stringify(cut));
+	}
+});
+
+test("missing alternatives are labelled without misleading the card", () => {
+	const labelled = { ...decision, alternatives: [
+		decision.alternatives[0],
+		decision.alternatives[1]
+	] };
+	const request = buildConfirmationRequest(labelled, config);
+	const labels = request.questions[0].options.map((option) => option.label);
+	const missingLabel = labels.find((label) => label.startsWith("备选：QGIS"));
+	assert.ok(missingLabel !== undefined);
+	assert.match(missingLabel, /本机未找到，选择后需配置\/安装/u);
+	assert.equal(labels.find((label) => label.startsWith("备选：GeoPandas")).includes("本机未找到"), false);
+	assert.match(request.questions[0].detail, /QGIS · `qgis-process`：能力仅部分匹配；本机未找到/u);
+	assert.equal(request.questions[0].detail.includes("本机未找到（本机未找到"), false, "the missing marker must not duplicate the tradeoff text");
+	// Both the labelled label and the legacy bare label classify to the same alternative.
+	const withMarker = classifyLabel(missingLabel, labelled);
+	assert.equal(withMarker.outcome, "alternative");
+	assert.equal(withMarker.library, "qgis");
+	assert.equal(classifyLabel("备选：QGIS（qgis-process）", labelled).library, "qgis");
+	// In the missing flow the switch label is likewise marked and still classifiable.
+	const missingAltRequest = buildConfirmationRequest(missingDecision, config);
+	const switchLabels = missingAltRequest.questions[0].options.map((option) => option.label).filter((label) => label.startsWith("改用其他库："));
+	assert.ok(switchLabels.some((label) => label.endsWith("（本机未找到，选择后需配置/安装）")));
+	for (const label of switchLabels) assert.equal(classifyLabel(label, missingDecision).outcome, "alternative");
+	// Parsing a selected missing alternative keeps the alternative payload for the tool.
+	const parsed = parseConfirmationAnswer({ answers: [{ id: QUESTION_ID, selected: [missingLabel] }] }, labelled);
+	assert.equal(parsed.outcome, "alternative");
+	assert.equal(parsed.alternative.found, false);
 });
 
 test("askConfirmation delegates to userQuestions and degrades gracefully", async () => {

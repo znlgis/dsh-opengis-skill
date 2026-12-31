@@ -123,6 +123,10 @@ export interface OpenGisProviderOptions {
 	adaptationRoot?: string;
 	/** Plugin config applied to the catalog. */
 	config?: OpenGisSkillConfig;
+	/** Preloaded catalog from apply(); when given, assetRoot is not scanned again. */
+	skills?: readonly import("./catalog.js").SkillEntry[];
+	/** Pre-normalized config from apply(); when given, config is not validated again. */
+	normalized?: import("./config.js").OpenGisNormalizedConfig;
 	/** Registration lifecycle signal; aborts in-flight loads on disposal. */
 	signal?: AbortSignal;
 }
@@ -248,6 +252,8 @@ export interface OpenGisHostContext {
 	on?: (event: string, listener: (...args: unknown[]) => unknown) => () => void;
 	/** Optional service lookup for userQuestions. */
 	get?: (name: string) => unknown;
+	/** Optional host logger; registration warnings use warn() and never fail load. */
+	logger?: { warn?(line: string): void };
 	/** Optional DSH 0.4+ web server service; when present the settings panel routes are registered under /opengis-skill. */
 	webServer?: { register(route: unknown): unknown };
 	/** Optional Cordis effect helper used to tie the panel route to the plugin lifetime. */
@@ -256,8 +262,24 @@ export interface OpenGisHostContext {
 	fiber?: { entry?: unknown };
 }
 
-/** Register the bundled provider on "ctx.skills"; when "tools" is available register opengis_decide + the guard, and when "webServer" is available register the settings panel; called by the Cordis loader. */
-export declare function apply(ctx: OpenGisHostContext, config?: OpenGisSkillConfig): void;
+/** Options for a direct registerToolkit() call. */
+export interface OpenGisToolkitOptions {
+	/** Preloaded catalog shared by apply(); a direct call loads assets/ when omitted. */
+	skills?: readonly import("./catalog.js").SkillEntry[];
+	/** Logger for registration warnings; defaults to ctx.logger. */
+	logger?: { warn?(line: string): void };
+}
 
-/** Register the opengis_decide tool and the tools/pre-execute guard on one ctx with "tools"; returns a disposer. */
-export declare function registerToolkit(ctx: Pick<OpenGisHostContext, "tools" | "on" | "get">, normalized: import("./config.js").OpenGisNormalizedConfig, runtime?: unknown): (() => void) | undefined;
+/**
+ * Register the bundled provider on "ctx.skills"; when "tools" is available register opengis_decide + the guard, and when "webServer" is available register the settings panel; called by the Cordis loader.
+ *
+ * Returns a disposer for the toolkit/panel registrations created outside Cordis inject (or undefined when there is nothing to clean up); Cordis also calls it on fiber disposal.
+ */
+export declare function apply(ctx: OpenGisHostContext, config?: OpenGisSkillConfig): (() => void) | undefined;
+
+/**
+ * Register the opengis_decide tool and the tools/pre-execute guard on one ctx with "tools"; returns a disposer.
+ *
+ * When a providedRuntime is passed the catalog/config are not scanned or normalized again. A failed tool registration is logged and skips the guard so GIS calls cannot deadlock.
+ */
+export declare function registerToolkit(ctx: Pick<OpenGisHostContext, "tools" | "on" | "get" | "logger">, normalized: import("./config.js").OpenGisNormalizedConfig, runtime?: unknown, options?: OpenGisToolkitOptions): (() => void) | undefined;

@@ -1,7 +1,7 @@
 {
   "name": "@dsh-gis/dsh-opengis-skill",
-  "version": "0.9.0",
-  "description": "OpenGIS skill pack for DeepSeek Harness: the 45 gis/ skills from opengis-skills, vendored byte-for-byte and loaded on demand, plus a DeepSeek Harness execution layer (tool mapping, background jobs, verification, consent, upstream routing metadata) appended at load time.",
+  "version": "1.0.0",
+  "description": "OpenGIS skill pack for DeepSeek Harness: the 45 gis/ skills from opengis-skills, vendored byte-for-byte and loaded on demand, plus a DeepSeek Harness execution layer (autonomous selection, local tool discovery, consent card, pre-execute guard, settings panel, tool mapping, verification, upstream routing metadata) appended at load time.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -25,7 +25,8 @@
     "client.js",
     "lib",
     "assets",
-    "docs",
+    "docs/DETAIL.md",
+    "docs/compatibility.md",
     "adaptations",
     "cordis.patch.yml",
     "locale/*.json",
@@ -49,6 +50,7 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
         "@deepseek-ai/dsh-client-ui-settings"
       ],
       "external": []
@@ -154,8 +156,8 @@
           "reason": "0.3.x 后续预发布，未逐一实测；名单里 0.3.0-rc.1 与 0.4.0-rc.1 两个端点都是实测版本"
         },
         {
-          "range": ">0.4.0-rc.1 <0.5.0-0",
-          "reason": "0.4.x 后续预发布，契约若在工作目录未覆盖处再变，需要一次新的实测"
+          "range": ">0.4.0-rc.2 <0.5.0-0",
+          "reason": "0.4.0-rc.2 之后的 0.4.x（含 0.4.0 正式版与后续预发布）尚未逐一实测；0.4.0-rc.1 与 0.4.0-rc.2 两端点均已实测"
         }
       ]
     }

@@ -36,7 +36,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -443,6 +443,11 @@ export function checkManifest(manifestResult, skills, paths = defaultPaths) {
 	const problems = [];
 	if (manifest.schemaVersion !== 1) problems.push("upstream.json: schemaVersion must be 1");
 	if (manifest.hashAlgorithm !== "sha256") problems.push('upstream.json: hashAlgorithm must be "sha256"');
+	if (typeof manifest.repository !== "string" || manifest.repository.length === 0) {
+		problems.push("upstream.json: repository must be a non-empty string");
+	} else if (manifest.repository !== REPOSITORY) {
+		problems.push("upstream.json: repository must be " + REPOSITORY);
+	}
 	if (manifest.commit !== undefined && !COMMIT.test(manifest.commit)) {
 		problems.push("upstream.json: commit must be a 40-character lowercase hexadecimal SHA-1");
 	}
@@ -455,6 +460,30 @@ export function checkManifest(manifestResult, skills, paths = defaultPaths) {
 	}
 	problems.push(...checkManifestFiles(manifest.files, paths));
 	return problems;
+}
+
+/**
+ * Write one text file atomically: write a sibling temporary file in the same
+ * directory and rename it over the target, so an interrupted write can never
+ * leave a half-written upstream.json or README.md. The temporary file is
+ * removed when the rename fails.
+ *
+ * @param file - absolute destination path.
+ * @param text - complete file content.
+ */
+export function writeFileAtomic(file, text) {
+	const temporary = file + ".tmp-" + process.pid;
+	try {
+		writeFileSync(temporary, text);
+		renameSync(temporary, file);
+	} catch (cause) {
+		try {
+			rmSync(temporary, { force: true });
+		} catch {
+			// The cleanup failure must not hide the original write error.
+		}
+		throw cause;
+	}
 }
 
 /**
@@ -490,8 +519,8 @@ export function runSync(from, skills, paths = defaultPaths) {
 		skills: skills.map((skill) => skill.name),
 		files
 	};
-	writeFileSync(paths.upstreamFile, JSON.stringify(manifest, null, 2) + "\n");
-	writeFileSync(paths.readmeFile, replaceGeneratedSections(markdown, skills));
+	writeFileAtomic(paths.upstreamFile, JSON.stringify(manifest, null, 2) + "\n");
+	writeFileAtomic(paths.readmeFile, replaceGeneratedSections(markdown, skills));
 	const suffix = " @ " + commit.slice(0, 7);
 	console.log(PREFIX + "synced " + skills.length + " skills from " + from + suffix);
 	console.log(PREFIX + "  files: " + Object.keys(files).length);

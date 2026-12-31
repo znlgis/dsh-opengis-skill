@@ -54,7 +54,7 @@ test("normalizeCitationText converts CRLF and trims the edges", () => {
 	assert.equal(normalizeCitationText(""), "");
 });
 
-test("skillReferences lists pointers first and examples second, in document order", () => {
+test("skillReferences lists pointers and examples in document order", () => {
 	const text = '加载 `gdal`，加载 `proj`，then skill({ name: "postgis" }) and skill({ name: "jts" }).';
 	assert.deepEqual(skillReferences(text), [
 		{ kind: "pointer", ref: "gdal" },
@@ -62,6 +62,12 @@ test("skillReferences lists pointers first and examples second, in document orde
 		{ kind: "example", ref: "postgis" },
 		{ kind: "example", ref: "jts" }
 	]);
+	assert.deepEqual(skillReferences('skill({ name: "postgis" }) then 加载 `gdal` then skill({ name: "jts" }) and 加载 `proj`'), [
+		{ kind: "example", ref: "postgis" },
+		{ kind: "pointer", ref: "gdal" },
+		{ kind: "example", ref: "jts" },
+		{ kind: "pointer", ref: "proj" }
+	], "an example before a pointer must keep its document position");
 	assert.deepEqual(skillReferences("no references here"), []);
 });
 
@@ -71,13 +77,40 @@ test("exactVersions deduplicates three-part versions and rejects embedded ones",
 	assert.deepEqual(exactVersions("v3.14.1 tagged"), ["3.14.1"], "a version glued to a letter is still a bare version token");
 });
 
+test("exactVersions excludes prerelease and build suffixes but allows a sentence period", () => {
+	assert.deepEqual(exactVersions("3.13.3-rc1 3.13.3-alpha 3.13.3-beta 3.13.3-1 3.13.3+build 3.13.3-rc.1"), [], "no prerelease or build version is an exact release");
+	assert.deepEqual(exactVersions("3.13.3."), ["3.13.3"], "a trailing sentence period is punctuation, not a version part");
+	assert.deepEqual(exactVersions("正文按 3.13.3."), ["3.13.3"]);
+	assert.deepEqual(exactVersions("3.13.3.4"), [], "a fourth numeric part must not match");
+	assert.deepEqual(exactVersions("fixed in 3.14.0-rc1; see 3.13.3."), ["3.13.3"], "only the release version survives");
+});
+
 test("mentionsVersion requires a whole version token", () => {
 	assert.equal(mentionsVersion("the body was written for 3.13.3 today", "3.13.3"), true);
+	assert.equal(mentionsVersion("the body was written for 3.13.3.", "3.13.3"), true, "a trailing sentence period is allowed");
+	assert.equal(mentionsVersion("only 3.13.3-rc1 is documented", "3.13.3"), true, "a prerelease documents its base release line");
+	assert.equal(mentionsVersion("only 3.13.3.4 is documented", "3.13.3"), false, "a fourth numeric part must not match");
 	assert.equal(mentionsVersion("only 13.9 is mentioned", "3.9"), false, "a version inside another number must not match");
 	assert.equal(mentionsVersion("only 3.9.1 is mentioned", "3.9"), false, "a longer version must not satisfy a shorter one");
 	assert.equal(mentionsVersion("nothing relevant", "3.13.3"), false);
 	assert.equal(mentionsVersion("literal 1+2 marker", "1+2"), true, "regex metacharacters in the version are escaped");
 	assert.equal(mentionsVersion("literal 112 marker", "1+2"), false);
+});
+
+test("citationProblems reports unknown skills in document order", () => {
+	const { errors } = citationProblems({
+		skills: [{ name: "alpha" }],
+		adaptations: [{ name: "alpha", text: 'skill({ name: "ghost-example" })，加载 `ghost-pointer`' }],
+		common: undefined
+	});
+	assert.deepEqual(
+		errors.map((error) => [error.ref, error.kind]),
+		[
+			["ghost-example", "unknown-skill"],
+			["ghost-pointer", "unknown-skill"]
+		],
+		"a later pointer must not jump ahead of an earlier example"
+	);
 });
 
 test("skillCorpus returns an empty corpus for an unknown or unreadable directory", () => {

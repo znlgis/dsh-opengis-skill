@@ -26,10 +26,15 @@ export interface OpenGisPanelRuntime {
 	prefs?: {
 		file?: string;
 		read(): { tools?: Record<string, unknown>; runtimes?: Record<string, unknown> };
-		clear?(): { persisted?: boolean; error?: string | null };
-		saveTools?(tools: Record<string, unknown>): { persisted?: boolean; error?: string | null };
-		saveRuntimes?(runtimes: Record<string, unknown>): { persisted?: boolean; error?: string | null };
+		clear?(): { persisted?: boolean; error?: string | null; doc?: unknown };
+		saveTools?(tools: Record<string, unknown>): { persisted?: boolean; error?: string | null; doc?: unknown };
+		saveRuntimes?(runtimes: Record<string, unknown>): { persisted?: boolean; error?: string | null; doc?: unknown };
 	};
+	/** Plugin-instance in-memory overlay (not persisted; shared by sessions in this instance). */
+	sessionPrefs?: Map<string, Record<string, unknown>>;
+	sessionRuntimes?: Map<string, Record<string, unknown>>;
+	/** Clear the plugin-instance in-memory preference overlay and invalidate discovery. */
+	clearSessionOverrides?(): unknown;
 }
 
 /** The configEditor service exposed by DSH 0.4+. */
@@ -57,6 +62,7 @@ export interface OpenGisPanelRuntimeEntry {
 	checked: string[];
 	error: string | null;
 	configured: { path?: string; env?: Record<string, string> } | null;
+	redactedEnv?: boolean;
 }
 
 /** One tool entry in the panel state, with found tools sorted first. */
@@ -76,6 +82,7 @@ export interface OpenGisPanelTool {
 	checked: string[];
 	error: string | null;
 	skills: number;
+	redactedEnv?: boolean;
 }
 
 /** One category group in the grouped status view. */
@@ -114,14 +121,16 @@ export interface OpenGisPanelState {
 		categories: { id: string; label: string }[];
 		skills: string[];
 	};
-	config: { runtimes: Record<string, unknown>; tools: Record<string, unknown>; discovery: Record<string, unknown>; prefer: string[]; remember: Record<string, unknown>; error: string | null };
+	config: { runtimes: Record<string, unknown>; tools: Record<string, unknown>; discovery: Record<string, unknown>; prefer: string[]; remember: Record<string, unknown>; error: string | null; redactedEnv: boolean };
 	discovery: { checkedAt: string | null; auto: boolean; extraPaths: string[]; probeTimeoutMs: number | null; cacheTtlMs: number | null; available: number; runtimesAvailable: number; sources: Record<string, number>; runtimeSources: Record<string, number> };
 	runtimes: OpenGisPanelRuntimeEntry[];
 	categories: OpenGisPanelCategory[];
 	services: { docker: OpenGisPanelRuntimeEntry | null; services: OpenGisPanelService[] };
 	tools: OpenGisPanelTool[];
-	preferences: { file: string | null; exists: boolean; error: string | null; runtimes: Record<string, unknown>; tools: Record<string, unknown>; count: number; runtimeCount: number; toolCount: number };
-	editable: { config: boolean; preferences: boolean; reason: string | null };
+	preferences: { file: string | null; exists: boolean; error: string | null; runtimes: Record<string, unknown>; tools: Record<string, unknown>; count: number; runtimeCount: number; toolCount: number; redactedEnv?: boolean };
+	/** Present only while the plugin-instance in-memory overlay holds entries. */
+	sessionPreferences?: { runtimes: Record<string, unknown>; tools: Record<string, unknown>; count: number; runtimeCount: number; toolCount: number; redactedEnv?: boolean };
+	editable: { config: boolean; preferences: boolean; reason: string | null; reasonCode?: "NO_EDITOR" | null };
 }
 
 /** Options shared by buildPanelState() and createPanelHandler(). */
@@ -134,6 +143,11 @@ export interface OpenGisPanelOptions {
 	entry?: unknown;
 	getConfigEditor?: () => { editor?: OpenGisConfigEditor; entry?: unknown };
 	version?: string;
+	/** Reuse an already-refreshed discovery snapshot instead of probing again. */
+	snapshot?: { checkedAt?: string; tools?: Record<string, unknown>; runtimes?: Record<string, unknown> };
+	/** Effective preference document to report (used by POST /preferences after a write or memory fallback). */
+	preferencesDoc?: { tools?: Record<string, unknown>; runtimes?: Record<string, unknown> };
+	preferencesExists?: boolean;
 	io?: Record<string, unknown>;
 	logger?: { warn?(line: string): void };
 }

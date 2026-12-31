@@ -6,6 +6,13 @@ export declare const CONFIG_FIELDS: readonly string[];
 export declare const EXTRA_TOOL_IDS: readonly string[];
 export declare const DEFAULT_DISCOVERY: Readonly<{ auto: boolean; extraPaths: readonly string[]; probeTimeoutMs: number; cacheTtlMs: number }>;
 export declare const DEFAULT_REMEMBER: Readonly<{ enabled: boolean }>;
+/** Upper bounds for discovery timings (probeTimeoutMs 1..60000, cacheTtlMs 0..86400000). */
+export declare const MAX_PROBE_TIMEOUT_MS: 60000;
+export declare const MAX_CACHE_TTL_MS: 86400000;
+/** Trim a configured path and strip one matched pair of surrounding quotes. */
+export declare function normalizeConfiguredPath(value: unknown): string;
+/** Executable/wrapper names owned by one library (recipes + runtime derived). */
+export declare function ownedExecutableNames(library: string): string[];
 /** One runtime/bundle entry: path (or its synonym root) and optional probe-only env. */
 export interface OpenGisRuntimeConfig {
 	path?: string;
@@ -25,7 +32,7 @@ export interface OpenGisDiscoveryConfig {
 	probeTimeoutMs: number;
 	cacheTtlMs: number;
 }
-/** Normalized v0.9.0 config plus the optional catalog selection. */
+/** Normalized config (1.0.0) plus the optional catalog selection. */
 export interface OpenGisNormalizedConfig {
 	selection?: { groups: string[]; only: string[]; exclude: string[]; scenario: string | null };
 	runtimes: Record<string, OpenGisRuntimeConfig>;

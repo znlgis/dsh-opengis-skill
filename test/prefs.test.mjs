@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -14,6 +14,7 @@ import {
 	memoryStore,
 	normalizePrefsDocument,
 	preferencesPath,
+	readPreferencesReadOnly,
 	rememberedRuntime,
 	rememberedTool,
 	resolveDshHome,
@@ -129,6 +130,56 @@ test("sensitive environment entries are rejected, never persisted", (t) => {
 	assert.equal(isSensitiveEnv("GDAL_DATA", "C:/OSGeo4W/share/gdal"), false);
 	assert.equal(isSensitiveEnv("PATH", "C:/a;D:/b"), false);
 	assert.equal(isSensitiveEnv(1, "x"), true);
+	// A safe name only bypasses the name rules; its value is still inspected.
+	assert.equal(isSensitiveEnv("PATH", "C:/bin;token=abc"), true);
+	assert.equal(isSensitiveEnv("GDAL_DATA", "path;password=123"), true);
+	assert.equal(isSensitiveEnv("GDAL_DATA", "C:/OSGeo4W/share/gdal"), false);
+	// Names that look like credentials are rejected even with an innocuous value.
+	const secretNames = ["OPENAI_KEY", "MY_API_KEY", "HTTP_PROXY", "HTTPS_PROXY", "DATABASE_URL", "DSN", "PGPASSWORD", "AWS_SECRET_ACCESS_KEY", "COOKIE_JAR", "CREDENTIALS_PATH", "PRIVATE_KEY", "PUBLIC_KEY", "SOME_TOKEN", "HOCKEY_PASSWORD"];
+	for (const name of secretNames) assert.equal(isSensitiveEnv(name, "plain"), true, name);
+	// Setup variables stay allowed.
+	const safeEnvs = [
+		["GDAL_DATA", "C:/OSGeo4W/share/gdal"],
+		["PROJ_LIB", "C:/OSGeo4W/share/proj"],
+		["PROJ_DATA", "C:/OSGeo4W/share/proj"],
+		["PYTHONPATH", "C:/libs;C:/more"],
+		["QT_QPA_PLATFORM", "offscreen"],
+		["GRASS_ADDON_BASE", "C:/GRASS/addons"],
+		["QGIS_PREFIX_PATH", "C:/QGIS"],
+		["JAVA_HOME", "C:/Program Files/Java/jdk-17"],
+		["DOTNET_ROOT", "C:/Program Files/dotnet"],
+		["QGIS_PREFIX_PATH", "C:/QGIS"],
+		["QT_PLUGIN_PATH", "C:/QGIS/plugins"],
+		["PATH", "C:/OSGeo4W/bin;C:/Windows/System32"],
+		["NODE_ENV", "development"],
+		["KEYBOARD_LAYOUT", "us"],
+		["MONKEY_MODE", "on"],
+		["AUTHOR_NAME", "x"]
+	];
+	for (const [name, value] of safeEnvs) assert.equal(isSensitiveEnv(name, value), false, name + "=" + value);
+	// Credential-looking values are rejected regardless of the variable name.
+	const secretValues = [
+		"http://user:pass@host:8080/path",
+		"Authorization: Basic abc123",
+		"Bearer abc.def.ghi",
+		"Basic dXNlcjpwYXNz",
+		"Digest username=x, response=abc",
+		"ghp_abcdefghijklmnopqrstuvwxyz",
+		"sk-abcdefghijklmnopqrstuvwxyz",
+		"AKIAABCDEFGHIJKLMNOP",
+		"AIzaSyABCDEFGHIJKLMNOPQRSTUVWXYZ012345",
+		"xoxb-1234567890-abcdefghij",
+		"-----BEGIN OPENSSH PRIVATE KEY-----",
+		"token=abc",
+		"password=123",
+		"api_key=xyz",
+		"C:/bin;secret=hunter2"
+	];
+	for (const value of secretValues) assert.equal(isSensitiveEnv("SOME_VAR", value), true, value);
+	assert.equal(isSensitiveEnv("GDAL_HTTP_HEADER", "Authorization: Basic abc"), true);
+	for (const value of ["C:/a;D:/b", "offscreen", "C:/OSGeo4W/share/gdal", "C:/Program Files/QGIS 3.44", "abc-def_123"]) {
+		assert.equal(isSensitiveEnv("SOME_VAR", value), false, value);
+	}
 	const cleaned = sanitizeEnv({ GDAL_DATA: "C:/gdal", API_KEY: "secret", PATH: "C:/OSGeo4W/bin", TOKEN: "t", "BAD NAME": "x", NUM: 1 });
 	assert.deepEqual(cleaned.env, { GDAL_DATA: "C:/gdal", PATH: "C:/OSGeo4W/bin" });
 	assert.deepEqual(cleaned.rejected, ["API_KEY", "TOKEN", "BAD NAME", "NUM"]);
@@ -283,4 +334,119 @@ test("an unreadable preferences file degrades to empty without throwing", (t) =>
 	writeFileSync(store2.file, "{bad", "utf8");
 	const store3 = createPrefsStore({ dataRoot: directory2, io: { renameSync() { throw new Error("rename denied"); }, unlinkSync() { throw new Error("unlink denied"); } } });
 	assert.deepEqual(store3.read().tools, {});
+});
+
+test("a UTF-8 BOM preferences file is valid for read, readOnly and diagnose-safe reads", (t) => {
+	const directory = scratch(t);
+	const store = createPrefsStore({ dataRoot: directory });
+	const doc = { schemaVersion: 2, tools: { gdal: { root: "C:/OSGeo4W" } }, runtimes: { python: { path: "C:/Python/python.exe" } }, updatedAt: new Date(0).toISOString(), source: "confirmed" };
+	mkdirSync(join(directory, "plugin-data", "opengis-skill"), { recursive: true });
+	const file = preferencesPath({ dataRoot: directory });
+	writeFileSync(file, "\uFEFF" + JSON.stringify(doc, null, 2), "utf8");
+	const read = store.read();
+	assert.equal(read.tools.gdal.root, "C:/OSGeo4W");
+	assert.equal(read.runtimes.python.path, "C:/Python/python.exe");
+	assert.equal(store.lastError, null, "a BOM must not be treated as corruption");
+	assert.equal(existsSync(file + PREFS_BACKUP_SUFFIX), false, "a BOM file must not be backed up");
+	const readOnly = readPreferencesReadOnly(file);
+	assert.equal(readOnly.error, null);
+	assert.equal(readOnly.exists, true);
+	assert.equal(readOnly.doc.tools.gdal.root, "C:/OSGeo4W");
+	const viaStore = store.readOnly();
+	assert.equal(viaStore.error, null);
+	assert.equal(viaStore.doc.runtimes.python.path, "C:/Python/python.exe");
+	// A BOM file also normalizes cleanly when writing back.
+	const result = store.remember("qgis", { root: "C:/QGIS" });
+	assert.equal(result.persisted, true);
+	assert.equal(JSON.parse(readFileSync(file, "utf8")).tools.qgis.root, "C:/QGIS");
+	// A BOM-prefixed corrupt file is still corrupt and backed up by read().
+	writeFileSync(file, "\uFEFF{bad", "utf8");
+	assert.deepEqual(store.read().tools, {});
+	assert.match(store.lastError, /corrupt/u);
+	assert.equal(existsSync(file + PREFS_BACKUP_SUFFIX), true);
+});
+
+test("remember rejects unknown runtimes and libraries instead of writing unusable entries", (t) => {
+	const directory = scratch(t);
+	const store = createPrefsStore({ dataRoot: directory });
+	const unknownRuntime = store.rememberRuntime("bogus-runtime", { path: "C:/x" });
+	assert.equal(unknownRuntime.persisted, false);
+	assert.match(unknownRuntime.error, /invalid runtime id/u);
+	assert.match(unknownRuntime.error, /bogus-runtime/u);
+	assert.equal(store.read().runtimes["bogus-runtime"], undefined);
+	assert.equal(existsSync(store.file), false, "a rejected remember must not create the file");
+	const unknownLibrary = store.remember("not-a-library", { root: "C:/x" });
+	assert.equal(unknownLibrary.persisted, false);
+	assert.match(unknownLibrary.error, /invalid library id/u);
+	assert.match(unknownLibrary.error, /not-a-library/u);
+	assert.equal(store.read().tools["not-a-library"], undefined);
+	const unknownAlias = store.remember("no-such-tool", { root: "C:/x" });
+	assert.equal(unknownAlias.persisted, false);
+	// Known aliases resolve to the canonical id; docker is accepted as an extra tool.
+	assert.equal(store.remember("GDAL", { root: "C:/OSGeo4W" }).persisted, true);
+	assert.deepEqual(store.read().tools.gdal, { root: "C:/OSGeo4W" });
+	assert.equal(store.remember("qgis_process", { root: "C:/QGIS" }).persisted, true);
+	assert.deepEqual(store.read().tools.qgis, { root: "C:/QGIS" });
+	assert.equal(store.remember("docker", { binaries: { docker: "C:/Docker/docker.exe" } }).persisted, true);
+	assert.equal(store.read().tools.docker.binaries.docker, "C:/Docker/docker.exe");
+	// Paths stored in preferences are trimmed and unquoted as well.
+	store.rememberRuntime("PY", { path: '  "C:/Python/python.exe"  ' });
+	assert.equal(store.read().runtimes.python.path, "C:/Python/python.exe");
+	store.remember("qgis", { root: "  'C:/Program Files/QGIS 3.44'  " });
+	assert.equal(store.read().tools.qgis.root, "C:/Program Files/QGIS 3.44");
+});
+
+test("atomicWriteFile uses a unique temp name and tightens permissions where supported", (t) => {
+	const directory = scratch(t);
+	const target = join(directory, "prefs.json");
+	const temps = [];
+	const io = {
+		mkdirSync() {},
+		writeFileSync(path, text) {
+			temps.push(path);
+			writeFileSync(path, text);
+		},
+		renameSync(from, to) {
+			writeFileSync(to, readFileSync(from, "utf8"));
+			rmSync(from, { force: true });
+		},
+		unlinkSync(path) {
+			rmSync(path, { force: true });
+		}
+	};
+	atomicWriteFile(target, "one", io);
+	atomicWriteFile(target, "two", io);
+	assert.equal(temps.length, 2);
+	assert.notEqual(temps[0], temps[1], "same-millisecond writes must use distinct temp files");
+	for (const temp of temps) assert.match(temp, /\.tmp$/u);
+	assert.equal(readFileSync(target, "utf8"), "two");
+	// Real write path: no temp files are left behind and the file is readable.
+	const real = join(directory, "nested", "prefs.json");
+	atomicWriteFile(real, "hello\n");
+	assert.equal(readFileSync(real, "utf8"), "hello\n");
+	assert.deepEqual(readdirSync(join(directory, "nested")), ["prefs.json"]);
+	if (process.platform !== "win32") {
+		assert.equal(statSync(real).mode & 0o777, 0o600);
+		assert.equal(statSync(join(directory, "nested")).mode & 0o777, 0o700);
+	}
+	// A failing mode change is ignored once the rename succeeded.
+	const chmodFails = { ...io, chmodSync() { throw new Error("EPERM"); } };
+	atomicWriteFile(join(directory, "chmod.json"), "ok", chmodFails);
+	assert.equal(readFileSync(join(directory, "chmod.json"), "utf8"), "ok");
+});
+
+test("prefs store readOnly does not back up a corrupt file and reports the error", (t) => {
+	const directory = scratch(t);
+	const store = createPrefsStore({ dataRoot: directory });
+	assert.equal(store.remember("gdal", { root: "C:/OSGeo4W" }).persisted, true);
+	writeFileSync(store.file, "{broken", "utf8");
+	const snapshot = store.readOnly();
+	assert.deepEqual(snapshot.doc.tools, {});
+	assert.equal(snapshot.exists, true);
+	assert.match(snapshot.error, /corrupt/u);
+	assert.equal(existsSync(store.file + PREFS_BACKUP_SUFFIX), false, "readOnly must never create a backup");
+	assert.equal(store.lastError, null, "readOnly must not mutate lastError");
+	// fallback/memory stores expose their in-memory document without touching disk.
+	const memory = createPrefsStore({ dataRoot: directory, memory: true });
+	assert.deepEqual(memory.readOnly(), { doc: memory.read(), exists: false, error: null });
 });

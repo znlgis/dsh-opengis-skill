@@ -26,6 +26,48 @@ import {
   runSync
 } from "../scripts/sync-opengis-skills.mjs";
 
+/**
+ * Capture the three console channels for one test and always restore them.
+ *
+ * The CLI entry points write through console.log/warn/error, so a test that
+ * replaces only some of them leaks the replacement into later files. The
+ * helper restores all three in finally, even when an assertion fails.
+ */
+function withCapturedConsole(body) {
+  const original = { log: console.log, warn: console.warn, error: console.error };
+  const lines = [];
+  const record = (line) => lines.push(String(line));
+  console.log = record;
+  console.warn = record;
+  console.error = record;
+  try {
+    body(lines);
+  } finally {
+    console.log = original.log;
+    console.warn = original.warn;
+    console.error = original.error;
+  }
+  return lines;
+}
+
+test("withCapturedConsole restores every console channel, even after a failure", () => {
+  const original = { log: console.log, warn: console.warn, error: console.error };
+  const lines = withCapturedConsole((captured) => {
+    console.log("out");
+    console.warn("warn");
+    console.error("err");
+    assert.deepEqual(captured, ["out", "warn", "err"]);
+  });
+  assert.deepEqual(lines, ["out", "warn", "err"]);
+  assert.equal(console.log, original.log);
+  assert.equal(console.warn, original.warn);
+  assert.equal(console.error, original.error);
+  assert.throws(() => withCapturedConsole(() => assert.fail("boom")), /boom/u);
+  assert.equal(console.log, original.log, "console.log must be restored after a throwing body");
+  assert.equal(console.warn, original.warn, "console.warn must be restored after a throwing body");
+  assert.equal(console.error, original.error, "console.error must be restored after a throwing body");
+});
+
 test("parseArguments defaults, flags and --from forms", () => {
   assert.deepEqual(parseArguments([]), { options: { check: false, expectedCommit: undefined, from: undefined } });
   assert.deepEqual(parseArguments(["--check", "--from", "up"]).options, { check: true, expectedCommit: undefined, from: "up" });
@@ -223,26 +265,23 @@ test("pathParts and copySkillDirectory normalize text to LF", () => {
 test("run handles --help, bad arguments and a missing gis directory without touching the real repo", () => {
   const base = mkdtempSync(join(tmpdir(), "sync-run-"));
   const originalLog = console.log;
-  const originalError = console.error;
-  const logs = [];
   try {
-    console.log = (line) => logs.push(String(line));
-    console.error = (line) => logs.push(String(line));
-    assert.equal(run(["--help"], pathsFor(base)), 0);
-    assert.ok(logs.some((line) => line.startsWith("sync-opengis-skills: usage:")));
-    assert.equal(run(["--bogus"], pathsFor(base)), 1);
-    assert.ok(logs.some((line) => line.startsWith("sync-opengis-skills: unknown argument")));
-    const empty = join(base, "empty-upstream");
-    mkdirSync(empty, { recursive: true });
-    assert.equal(run(["--from", empty], pathsFor(base)), 1);
-    assert.ok(logs.some((line) => line.includes("no \"gis/\" directory")));
-    const invalid = join(base, "invalid-upstream");
-    mkdirSync(join(invalid, "gis", "broken"), { recursive: true });
-    assert.equal(run(["--from", invalid], pathsFor(base)), 1);
-    assert.ok(logs.some((line) => line.includes("invalid upstream")));
+    withCapturedConsole((logs) => {
+      assert.equal(run(["--help"], pathsFor(base)), 0);
+      assert.ok(logs.some((line) => line.startsWith("sync-opengis-skills: usage:")));
+      assert.equal(run(["--bogus"], pathsFor(base)), 1);
+      assert.ok(logs.some((line) => line.startsWith("sync-opengis-skills: unknown argument")));
+      const empty = join(base, "empty-upstream");
+      mkdirSync(empty, { recursive: true });
+      assert.equal(run(["--from", empty], pathsFor(base)), 1);
+      assert.ok(logs.some((line) => line.includes("no \"gis/\" directory")));
+      const invalid = join(base, "invalid-upstream");
+      mkdirSync(join(invalid, "gis", "broken"), { recursive: true });
+      assert.equal(run(["--from", invalid], pathsFor(base)), 1);
+      assert.ok(logs.some((line) => line.includes("invalid upstream")));
+    });
+    assert.equal(console.log, originalLog, "console.log must be restored");
   } finally {
-    console.log = originalLog;
-    console.error = originalError;
     rmSync(base, { recursive: true, force: true });
   }
 });
@@ -319,29 +358,27 @@ test("checkManifestFiles reports a missing asset and an unlisted asset", () => {
 });
 test("runCheck reports a stale asset directory, a stray root file and an unverifiable pin", () => {
   const base = mkdtempSync(join(tmpdir(), "sync-check-"));
-  const originalWarn = console.warn;
-  const originalError = console.error;
-  const logs = [];
+  const original = { log: console.log, warn: console.warn, error: console.error };
   try {
-    console.warn = (line) => logs.push(String(line));
-    console.error = (line) => logs.push(String(line));
-    console.log = () => {};
-    const upstream = join(base, "upstream");
-    mkdirSync(join(upstream, "gis", "alpha"), { recursive: true });
-    writeFileSync(join(upstream, "gis", "alpha", "SKILL.md"), "x");
-    const repo = join(base, "repo");
-    const paths = pathsFor(repo);
-    mkdirSync(join(repo, "assets", "ghost"), { recursive: true });
-    writeFileSync(join(repo, "assets", "stray.txt"), "x");
-    const skills = [{ name: "alpha", directory: join(upstream, "gis", "alpha"), description: "Use when x", metadata: { category: "t", tags: ["a", "b", "c", "d", "e"] } }];
-    assert.equal(runCheck(upstream, skills, undefined, paths), 1);
-    assert.equal(runCheck(upstream, skills, "e".repeat(40), paths), 1);
-    assert.ok(logs.some((line) => line.includes("no longer exists in the source catalog")));
-    assert.ok(logs.some((line) => line.includes("unexpected file at the assets root")));
-    assert.ok(logs.some((line) => line.includes("cannot verify the expected commit")));
+    withCapturedConsole((logs) => {
+      const upstream = join(base, "upstream");
+      mkdirSync(join(upstream, "gis", "alpha"), { recursive: true });
+      writeFileSync(join(upstream, "gis", "alpha", "SKILL.md"), "x");
+      const repo = join(base, "repo");
+      const paths = pathsFor(repo);
+      mkdirSync(join(repo, "assets", "ghost"), { recursive: true });
+      writeFileSync(join(repo, "assets", "stray.txt"), "x");
+      const skills = [{ name: "alpha", directory: join(upstream, "gis", "alpha"), description: "Use when x", metadata: { category: "t", tags: ["a", "b", "c", "d", "e"] } }];
+      assert.equal(runCheck(upstream, skills, undefined, paths), 1);
+      assert.equal(runCheck(upstream, skills, "e".repeat(40), paths), 1);
+      assert.ok(logs.some((line) => line.includes("no longer exists in the source catalog")));
+      assert.ok(logs.some((line) => line.includes("unexpected file at the assets root")));
+      assert.ok(logs.some((line) => line.includes("cannot verify the expected commit")));
+    });
+    assert.equal(console.log, original.log, "console.log must be restored");
+    assert.equal(console.warn, original.warn, "console.warn must be restored");
+    assert.equal(console.error, original.error, "console.error must be restored");
   } finally {
-    console.warn = originalWarn;
-    console.error = originalError;
     rmSync(base, { recursive: true, force: true });
   }
 });

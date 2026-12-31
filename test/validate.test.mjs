@@ -43,9 +43,12 @@ const VALID_PKG = {
 	types: "lib/index.d.ts",
 	dsh: { bundle: { patch: "./cordis.patch.yml" } },
 	files: [
+		"client.js",
 		"assets",
 		"adaptations",
 		"lib",
+		"docs/DETAIL.md",
+		"docs/compatibility.md",
 		"cordis.patch.yml",
 		"locale/*.json",
 		"icon.svg",
@@ -57,6 +60,7 @@ const VALID_PKG = {
 	],
 	exports: {
 		".": "./lib/index.js",
+		"./client": "./client.js",
 		"./skill-file": "./lib/skill-file.js",
 		"./cordis.patch.yml": "./cordis.patch.yml",
 		"./locale/*.json": "./locale/*.json",
@@ -237,6 +241,7 @@ test("checkPackage rejects incomplete publish lists, exports, engines and script
 			files: ["assets", "scripts/tool.mjs", "test/fixture.mjs"],
 			exports: {
 				".": "./lib/missing.js",
+				"./client": "./client.js",
 				"./skill-file": ["./lib/a.js", { import: "./lib/b.js" }],
 				"./extra": 42,
 				"./wild": "./lib/*.js",
@@ -323,6 +328,11 @@ test("checkCompatibility rejects a missing evidence block and entry points", () 
 	const assumed = makeCtx().ctx;
 	checkCompatibility(assumed, { dsh: { compatibility: { verified: [{ version: "0.2.2-rc.5", date: "2026-11-24", result: "pass", evidence: "test/dsh-contract.test.mjs" }], assumed: "bad" } } });
 	assertRule(assumed, "package-json-dsh-compatibility-assumed-must-be");
+	// A real calendar check rejects a rolled-over date such as 2026-02-31; " - " alone is not a valid range.
+	const calendar = makeCtx().ctx;
+	checkCompatibility(calendar, { dsh: { compatibility: { verified: [{ version: "0.2.2-rc.5", date: "2026-02-31", result: "pass", evidence: "test/dsh-contract.test.mjs" }], assumed: [{ range: " - ", reason: "x" }] } } });
+	assertRule(calendar, "package-json-dsh-compatibility-3");
+	assertRule(calendar, "package-json-dsh-compatibility-8");
 });
 
 test("checkCompatibility checks the generated report evidence", () => {

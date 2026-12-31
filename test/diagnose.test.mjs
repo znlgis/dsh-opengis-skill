@@ -582,7 +582,8 @@ test("diagnose() reports tool discovery, normalized config and preferences read-
 	assert.equal(report.config.remember.enabled, false);
 	assert.equal(report.config.error, null);
 	assert.equal(report.discovery.auto, false);
-	assert.equal(report.discovery.available, 0, "auto=false leaves nothing automatically available");
+	assert.equal(report.discovery.available, 1, "auto=false still counts the bundled index skill; totals match the recorded rows");
+	assert.equal(report.discovery.available, Object.values(report.tools).filter((entry) => entry.found).length);
 	assert.equal(report.discovery.probeTimeoutMs, 500);
 	assert.equal(report.discovery.cacheTtlMs, 1000);
 	assert.deepEqual(report.discovery.sources, { missing: 40, skill: 1 });
@@ -603,7 +604,14 @@ test("diagnose() reports tool discovery, normalized config and preferences read-
 	assert.equal(report.runtimes.python.found, false);
 	assert.equal(report.runtimes["qgis-ltr"].found, false);
 	assert.equal(report.discovery.runtimesAvailable, 0, "auto=false leaves runtime auto-discovery off too");
-	assert.deepEqual(report.recipes, { skills: 2, problems: [] }, "a partial fixture catalog does not report whole-table drift");
+	assert.equal(report.recipes.skills, 2);
+	assert.equal(report.recipes.expected, 45);
+	assert.equal(report.recipes.complete, false);
+	assert.deepEqual(report.recipes.missing, []);
+	assert.equal(report.recipes.extra.length, 43);
+	assert.deepEqual(report.recipes.problems, [], "a partial fixture catalog does not report whole-table drift");
+	assert.match(report.recipes.skipped, /partial catalog \(2\/45 skills\)/u);
+	assert.match(report.recipes.skipped, /43 bundled recipe/u);
 	// The diagnostic must not rewrite, move or back up the preferences file.
 	const before = readFileSync(prefsFile, "utf8");
 	writeFileSync(prefsFile, "{corrupt", "utf8");
@@ -660,4 +668,201 @@ test("diagnose() honours an injected discovery snapshot and discover:false", (t)
 	const b = diagnoseFixture(fixture, { environment: { PATH: "/b" }, platform: "linux", home: fixture.directory, auto: false, now: () => 1000 });
 	assert.equal(a.discovery.checkedAt !== null, true);
 	assert.equal(b.discovery.checkedAt !== null, true);
+});
+
+test("scanCatalog failures are problems, never throws", (t) => {
+	// Invalid path (null byte) used to escape statSync and crash diagnose().
+	const invalid = diagnose({ assetRoot: "\u0000", adaptationRoot: "/nowhere/adaptations", manifestFile: "/nowhere/upstream.json", packageFile: "/nowhere/package.json", discover: false });
+	assert.equal(invalid.skills, 0);
+	assert.equal(invalid.visible, 0);
+	assert.ok(invalid.problems.some((problem) => problem.startsWith("assets/:")), JSON.stringify(invalid.problems));
+	assert.ok(invalid.hashMismatch.length > 0);
+	// A non-function readdir seam yields a problem and an empty catalog.
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const brokenReaddir = diagnoseFixture(fixture, { readdir: "not-a-function", discover: false });
+	assert.equal(brokenReaddir.skills, 0);
+	assert.ok(brokenReaddir.problems.some((problem) => problem.startsWith("assets/:")), JSON.stringify(brokenReaddir.problems));
+	// A readdir returning a non-array is tolerated too.
+	const nonArray = diagnoseFixture(fixture, { readdir: () => null, discover: false });
+	assert.equal(nonArray.skills, 0);
+	assert.ok(nonArray.problems.includes("assets/: directory listing failed"));
+	// A throwing stat seam (permission denied) is reported as a problem.
+	const denied = diagnose({ assetRoot: fixture.assets, adaptationRoot: fixture.adaptations, manifestFile: fixture.manifestFile, packageFile: join(fixture.directory, "package.json"), discover: false, readdir: () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); } });
+	assert.equal(denied.skills, 0);
+	assert.ok(denied.problems.includes("assets/: EACCES"));
+	// diagnose() is still JSON-serializable after these failures.
+	assert.doesNotThrow(() => JSON.stringify(invalid));
+});
+
+test("diagnose discovery honours remembered preferences without writing", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const dataRoot = join(fixture.directory, "dsh");
+	const prefsFile = join(dataRoot, "plugin-data", "opengis-skill", "preferences.json");
+	const root = join(fixture.directory, "PrefOSGeo");
+	mkdirSync(join(root, "bin"), { recursive: true });
+	const gdalinfo = join(root, "bin", "gdalinfo.exe");
+	writeFileSync(gdalinfo, "");
+	mkdirSync(join(root, "share", "gdal"), { recursive: true });
+	mkdirSync(join(root, "share", "proj"), { recursive: true });
+	mkdirSync(dirname(prefsFile), { recursive: true });
+	const doc = JSON.stringify({ schemaVersion: 2, tools: { gdal: { root, env: { GDAL_OPT: "1" } } }, runtimes: {}, updatedAt: "2026-01-01T00:00:00.000Z", source: "confirmed" });
+	writeFileSync(prefsFile, doc, "utf8");
+	const report = diagnose({
+		assetRoot: fixture.assets,
+		adaptationRoot: fixture.adaptations,
+		manifestFile: fixture.manifestFile,
+		packageFile: join(fixture.directory, "package.json"),
+		config: { discovery: { auto: false } },
+		prefsFile,
+		environment: { PATH: "" },
+		platform: "win32",
+		home: fixture.directory,
+		run: () => ({ status: 0, stdout: "GDAL 3.13.4", stderr: "" })
+	});
+	assert.equal(report.tools.gdal.found, true, "a remembered preference is honoured even when auto=false");
+	assert.equal(report.tools.gdal.source, "preference");
+	assert.ok(report.tools.gdal.checked.includes("preference"));
+	assert.equal(report.tools.gdal.binaries.gdalinfo.path, gdalinfo);
+	assert.equal(report.tools.gdal.binaries.gdalinfo.version, "3.13.4");
+	assert.equal(report.tools.gdal.env.GDAL_OPT, "1");
+	assert.equal(report.tools.gdal.env.GDAL_DATA, join(root, "share", "gdal"));
+	assert.equal(report.preferences.exists, true);
+	assert.equal(report.preferences.toolCount, 1);
+	// Totals agree with the rows and include the configured/preference hits.
+	assert.equal(report.discovery.available, Object.values(report.tools).filter((entry) => entry.found).length);
+	assert.ok(report.discovery.available >= 2, "opengis-all skill + remembered gdal are counted");
+	assert.equal(report.discovery.sources.preference, 1);
+	assert.equal(report.discovery.runtimesAvailable, Object.values(report.runtimes).filter((entry) => entry.found).length);
+	assert.equal(readFileSync(prefsFile, "utf8"), doc, "diagnose must not rewrite the preferences file");
+});
+
+test("diagnose discovery cache isolates injected run/io and keys preferences and environment", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const base = { assetRoot: fixture.assets, adaptationRoot: fixture.adaptations, manifestFile: fixture.manifestFile, packageFile: join(fixture.directory, "package.json"), environment: { PATH: "" }, platform: "linux", home: fixture.directory };
+	const root = join(fixture.directory, "CfgOSGeo");
+	mkdirSync(join(root, "bin"), { recursive: true });
+	const gdalinfo = join(root, "bin", "gdalinfo.exe");
+	writeFileSync(gdalinfo, "");
+	const config = { tools: { gdal: { binaries: { gdalinfo } } }, discovery: { auto: false, extraPaths: [], probeTimeoutMs: 3000, cacheTtlMs: 300000 } };
+	// Different injected runners must never reuse a cached version.
+	const runA = diagnose({ ...base, config, run: () => ({ status: 0, stdout: "GDAL 3.13.4", stderr: "" }) });
+	const runB = diagnose({ ...base, config, run: () => ({ status: 0, stdout: "GDAL 3.14.0", stderr: "" }) });
+	assert.equal(runA.tools.gdal.binaries.gdalinfo.version, "3.13.4");
+	assert.equal(runB.tools.gdal.binaries.gdalinfo.version, "3.14.0", "an injected runner must not poison the cache");
+	// Different injected io seams must not reuse cached preferences.
+	const ioA = { existsSync: () => true, readFileSync: () => JSON.stringify({ schemaVersion: 2, tools: { gdal: { binaries: { gdalinfo: process.execPath } } }, runtimes: {} }) };
+	const ioB = { existsSync: () => true, readFileSync: () => JSON.stringify({ schemaVersion: 2, tools: {}, runtimes: {} }) };
+	const prefsDummy = join(fixture.directory, "io-prefs.json");
+	const viaIoA = diagnose({ ...base, config: { discovery: { auto: false } }, prefsFile: prefsDummy, io: ioA });
+	const viaIoB = diagnose({ ...base, config: { discovery: { auto: false } }, prefsFile: prefsDummy, io: ioB });
+	assert.equal(viaIoA.tools.gdal.found, true);
+	assert.equal(viaIoB.tools.gdal.found, false, "an injected io seam must not poison the cache");
+	// Different preferences files (and changing content) invalidate the cache without injected seams.
+	const prefsA = join(fixture.directory, "prefs-a.json");
+	const prefsB = join(fixture.directory, "prefs-b.json");
+	const rememberDoc = JSON.stringify({ schemaVersion: 2, tools: { gdal: { binaries: { gdalinfo: process.execPath } } }, runtimes: {} });
+	const emptyDoc = JSON.stringify({ schemaVersion: 2, tools: {}, runtimes: {} });
+	writeFileSync(prefsA, rememberDoc, "utf8");
+	writeFileSync(prefsB, emptyDoc, "utf8");
+	const noRunConfig = { discovery: { auto: false } };
+	const firstA = diagnose({ ...base, config: noRunConfig, prefsFile: prefsA });
+	const firstB = diagnose({ ...base, config: noRunConfig, prefsFile: prefsB });
+	assert.equal(firstA.tools.gdal.found, true);
+	assert.equal(firstB.tools.gdal.found, false);
+	writeFileSync(prefsA, emptyDoc, "utf8");
+	const changedA = diagnose({ ...base, config: noRunConfig, prefsFile: prefsA });
+	assert.equal(changedA.tools.gdal.found, false, "a changed preferences document must invalidate the cache");
+	writeFileSync(prefsA, rememberDoc, "utf8");
+	const restoredA = diagnose({ ...base, config: noRunConfig, prefsFile: prefsA });
+	assert.equal(restoredA.tools.gdal.found, true);
+	// Environment variables that discovery reads are part of the cache key: an
+	// OSGEO4W_ROOT override must not leak from one cached run into the next.
+	const envRoot = join(fixture.directory, "EnvOSGeo");
+	mkdirSync(join(envRoot, "bin"), { recursive: true });
+	writeFileSync(join(envRoot, "bin", "gdalinfo.exe"), "");
+	const noPrefs = join(fixture.directory, "no-prefs.json");
+	const emptyConfig = { discovery: { auto: true } };
+	const withEnvRoot = diagnose({ ...base, platform: "win32", environment: { PATH: "", OSGEO4W_ROOT: envRoot }, config: emptyConfig, prefsFile: noPrefs, run: () => ({ status: 0, stdout: "GDAL 3.13.4", stderr: "" }) });
+	const withoutEnvRoot = diagnose({ ...base, platform: "win32", environment: { PATH: "" }, config: emptyConfig, prefsFile: noPrefs, run: () => ({ status: 0, stdout: "GDAL 3.13.4", stderr: "" }) });
+	assert.equal(withEnvRoot.tools.gdal.root, envRoot, "OSGEO4W_ROOT drives the bundle root");
+	assert.equal(withEnvRoot.runtimes.osgeo4w.root, envRoot);
+	assert.notEqual(withoutEnvRoot.runtimes.osgeo4w.root, envRoot, "an environment change must not reuse the cached snapshot");
+});
+
+test("diagnose discovery cache starts at completion and rejects clock rollback", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const options = {
+		assetRoot: fixture.assets,
+		adaptationRoot: fixture.adaptations,
+		manifestFile: fixture.manifestFile,
+		packageFile: join(fixture.directory, "package.json"),
+		config: { discovery: { auto: false } },
+		prefsFile: join(fixture.directory, "missing-prefs.json"),
+		environment: { PATH: "" },
+		platform: "linux",
+		home: fixture.directory
+	};
+	let clock = 1_000_000;
+	const first = diagnose({ ...options, now: () => clock });
+	assert.equal(first.discovery.checkedAt, new Date(1_000_000).toISOString());
+	// Moving the clock backwards must recompute instead of serving the future entry.
+	clock = 500_000;
+	const rolled = diagnose({ ...options, now: () => clock });
+	assert.equal(rolled.discovery.checkedAt, new Date(500_000).toISOString(), "a clock rollback invalidates the diagnostic cache");
+	// Within the TTL after completion the cached snapshot is reused.
+	clock = 500_100;
+	const cached = diagnose({ ...options, now: () => clock });
+	assert.equal(cached.discovery.checkedAt, new Date(500_000).toISOString());
+});
+
+test("auto=false counts configured results consistently and still reports recipe gaps", (t) => {
+	const fixture = createFixture();
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+	const config = { tools: { gdal: { binaries: { gdalinfo: process.execPath } } }, discovery: { auto: false, extraPaths: [], probeTimeoutMs: 3000, cacheTtlMs: 300000 } };
+	const report = diagnoseFixture(fixture, { config, environment: { PATH: "" }, platform: "linux", home: fixture.directory, run: () => ({ status: 0, stdout: "GDAL 3.13.4", stderr: "" }) });
+	assert.equal(report.tools.gdal.found, true);
+	assert.equal(report.discovery.auto, false);
+	assert.equal(report.discovery.available, Object.values(report.tools).filter((entry) => entry.found).length, "available counts the configured hit instead of being forced to zero");
+	assert.equal(report.discovery.available, 2, "configured gdal + bundled opengis-all skill");
+	assert.equal(report.discovery.sources.config, 1);
+	assert.equal(report.discovery.runtimesAvailable, Object.values(report.runtimes).filter((entry) => entry.found).length);
+	// A skill without a recipe is still reported for a partial catalog.
+	const ghostly = join(fixture.assets, "ghostly");
+	cpSync(join(fixture.assets, "gdal"), ghostly, { recursive: true });
+	const skillFile = join(ghostly, "SKILL.md");
+	writeFileSync(skillFile, readFileSync(skillFile, "utf8").replace("name: gdal", "name: ghostly"), "utf8");
+	const partial = diagnoseFixture(fixture, { config: { discovery: { auto: false } }, environment: { PATH: "" }, platform: "linux", home: fixture.directory, run: () => ({ status: 1, stdout: "", stderr: "" }) });
+	assert.equal(partial.skills, 3);
+	assert.equal(partial.recipes.complete, false);
+	assert.deepEqual(partial.recipes.missing, ["ghostly"]);
+	assert.ok(partial.recipes.problems.some((problem) => problem.includes('"ghostly" has no recipe')), JSON.stringify(partial.recipes.problems));
+	assert.match(partial.recipes.skipped, /partial catalog/u);
+});
+
+test("the host probe finds the last real resources segment and walks up from the node executable", (t) => {
+	const home = scratch(t);
+	// A same-named prefix directory must not be mistaken for the Resources root.
+	const nested = join(home, "resources-app", "deep", "Resources");
+	mkdirSync(join(nested, "app"), { recursive: true });
+	writeFileSync(join(nested, "app", "package.json"), JSON.stringify({ version: "1.2.3" }));
+	const install = join(nested, "app.asar", "dsh", "node_modules", "@deepseek-ai", "dsh");
+	assert.equal(probeHostVersion({ environment: { DSH_INSTALL_DIR: install }, platform: "freebsd" }), "1.2.3");
+	// Multiple resources segments: the LAST one wins.
+	const multi = join(home, "resources", "old", "Resources");
+	mkdirSync(join(multi, "app"), { recursive: true });
+	writeFileSync(join(multi, "app", "package.json"), JSON.stringify({ version: "2.3.4" }));
+	assert.equal(probeHostVersion({ environment: { DSH_INSTALL_DIR: join(multi, "app.asar", "dsh") }, platform: "freebsd" }), "2.3.4");
+	// Paths without a real resources segment contribute no candidate.
+	assert.equal(probeHostVersion({ environment: { DSH_INSTALL_DIR: join(home, "myresources-app", "resources-other", "dsh") }, platform: "freebsd" }), null);
+	// DSH_NODE_EXECUTABLE walks up from an archive-relative binary to the Resources root.
+	const archiveHome = scratch(t);
+	const resourcesRoot = join(archiveHome, "deepseek", "Resources");
+	mkdirSync(join(resourcesRoot, "app"), { recursive: true });
+	writeFileSync(join(resourcesRoot, "app", "package.json"), JSON.stringify({ version: "5.6.7" }));
+	const nodeExe = join(resourcesRoot, "app.asar", "bin", "node.exe");
+	assert.equal(probeHostVersion({ environment: { DSH_NODE_EXECUTABLE: nodeExe }, platform: "freebsd" }), "5.6.7");
 });

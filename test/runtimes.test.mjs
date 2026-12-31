@@ -209,3 +209,67 @@ test("45 skills are partitioned by runtime coverage", () => {
 	const grouped = Object.values(byRuntime).reduce((sum, value) => sum + value, 0);
 	assert.equal(grouped + LIBRARIES["opengis-all"].skills.length, 45, "one index skill plus 44 runtime-covered skills");
 });
+
+test("runtime aliases and definitions stay consistent", () => {
+	// The qgis_pr alias was a typo; the wrapper basename is the intentional alias.
+	assert.equal(resolveRuntimeName("qgis_pr"), undefined);
+	assert.equal(resolveRuntimeName("qgis_process-qgis"), "qgis");
+	assert.equal(resolveRuntimeName("qgis_process-qgis.bat"), undefined);
+	assert.equal(resolveRuntimeName("qgis-process"), undefined);
+	assert.equal(resolveRuntimeName("qgis-server"), "qgis");
+	assert.equal(resolveRuntimeName("QGIS_process-QGIS"), "qgis");
+	assert.equal(resolveRuntimeName("qgis-lts"), "qgis-ltr");
+	assert.equal(resolveRuntimeName("qgis_process-qgis-ltr"), "qgis-ltr");
+	// Every canonical id resolves to itself, and every table covers exactly the ids.
+	for (const id of RUNTIME_IDS) {
+		assert.equal(resolveRuntimeName(id), id, id + " must resolve to itself");
+		assert.equal(Object.hasOwn(RUNTIME_DEFS, id), true, id + " must have a definition");
+		assert.equal(Object.hasOwn(RUNTIME_KINDS, id), true, id + " must have a kind");
+		assert.equal(Object.hasOwn(RUNTIME_LABELS, id), true, id + " must have a label");
+		assert.equal(RUNTIME_DEFS[id].kind, RUNTIME_KINDS[id], id + " def kind and kind table agree");
+		const def = RUNTIME_DEFS[id];
+		assert.equal(Array.isArray(def.binaries), true, id + " binaries");
+		assert.equal(Array.isArray(def.rootDirs), true, id + " rootDirs");
+		assert.equal(Array.isArray(def.env), true, id + " env metadata");
+		assert.equal(def.exec === null || typeof def.exec === "string", true, id + " exec metadata");
+		assert.equal(Object.isFrozen(def), true, id + " definition is frozen");
+	}
+	assert.deepEqual(Object.keys(RUNTIME_KINDS).sort(), [...RUNTIME_IDS].sort());
+	assert.deepEqual(Object.keys(RUNTIME_LABELS).sort(), [...RUNTIME_IDS].sort());
+	assert.deepEqual(Object.keys(RUNTIME_DEFS).sort(), [...RUNTIME_IDS].sort());
+	// QGIS wrapper names are line-specific first and generic last.
+	assert.deepEqual([...RUNTIME_DEFS.qgis.wrappers], ["qgis_process-qgis.bat", "qgis_process.bat"]);
+	assert.deepEqual([...RUNTIME_DEFS["qgis-ltr"].wrappers], ["qgis_process-qgis-ltr.bat"]);
+	for (const id of ["qgis", "qgis-ltr"]) {
+		assert.equal(RUNTIME_DEFS[id].binaries.includes("qgis_process"), true);
+		assert.equal(RUNTIME_DEFS[id].binaries.includes("qgis_mapserv.fcgi"), true);
+	}
+	// Common aliases used in configuration all normalise to a known runtime.
+	const aliasPairs = [
+		["py", "python"],
+		["python.exe", "python"],
+		["jdk", "java"],
+		["jre", "java"],
+		["dotnet-root", "dotnet"],
+		["npm", "node"],
+		["osgeo", "osgeo4w"],
+		["osgeo4w64", "osgeo4w"],
+		["wbt", "whitebox"],
+		["duckdb_spatial", "duckdb"],
+		["daf", "opengis-daf"],
+		["opengis_daf", "opengis-daf"]
+	];
+	for (const [alias, expected] of aliasPairs) {
+		assert.equal(resolveRuntimeName(alias), expected, alias + " -> " + expected);
+		assert.equal(Object.hasOwn(RUNTIME_DEFS, expected), true);
+	}
+	// RUNTIME_ALTERNATES / RUNTIME_SHARED_LIBRARIES only reference known ids.
+	for (const [primary, alternates] of Object.entries(RUNTIME_ALTERNATES)) {
+		assert.equal(Object.hasOwn(RUNTIME_DEFS, primary), true);
+		for (const alternate of alternates) assert.equal(Object.hasOwn(RUNTIME_DEFS, alternate), true);
+	}
+	for (const [shared, owner] of Object.entries(RUNTIME_SHARED_LIBRARIES)) {
+		assert.equal(Object.hasOwn(RUNTIME_DEFS, shared), true);
+		assert.equal(Object.hasOwn(RUNTIME_DEFS, owner), true);
+	}
+});

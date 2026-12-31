@@ -46,7 +46,8 @@ export interface OpenGisDiagnosis {
 	discovery: Record<string, unknown>;
 	config: Record<string, unknown>;
 	preferences: { file: string | null; exists: boolean; error: string | null; tools: Record<string, unknown>; runtimes: Record<string, unknown>; count: number; runtimeCount: number; toolCount: number };
-	recipes: { skills: number; problems: string[] };
+	/** Recipe coverage: complete=false when the catalog is partial; problems lists drift. */
+	recipes: { skills: number; expected?: number; complete?: boolean; missing?: string[]; extra?: string[]; problems: string[]; skipped?: string | null };
 	environment: Record<string, unknown>;
 }
 

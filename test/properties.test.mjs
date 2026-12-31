@@ -4,8 +4,10 @@
  * Every generator is driven by the inline mulberry32 PRNG with a fixed seed, so
  * a failure reproduces exactly and no assertion depends on timing, locale or
  * filesystem order. The suite has no third-party dependencies and writes only
- * inside mkdtemp trees, except for the counterexample fixture under
- * test/fixtures/, which is written only when a property is actually violated.
+ * inside mkdtemp trees. A violated property is described in its assertion
+ * message; an extra JSON counterexample file is written only when the
+ * OPENGIS_PERSIST_COUNTEREXAMPLE environment variable names an output directory,
+ * so a failing run never dirties the working tree by default.
  *
  * Surfaces covered:
  *   1. lib/skill-file.js     - 10000 generated SKILL.md documents
@@ -16,7 +18,7 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import test from "node:test";
@@ -24,6 +26,7 @@ import { fileURLToPath } from "node:url";
 
 import { citationProblems, normalizeCitationText } from "../lib/citations.js";
 import {
+	canonicalVendoredBytes,
 	readGeneratedSections,
 	readSkillCatalog,
 	renderSkillCount,
@@ -60,11 +63,19 @@ const COUNT_START = "<!-- skills:count:start -->";
 const COUNT_END = "<!-- skills:count:end -->";
 const TABLE_START = "<!-- skills:start -->";
 const TABLE_END = "<!-- skills:end -->";
-const FIXTURE_PATH = join(ROOT, "test", "fixtures", "property-corpus.json");
 const FRONTMATTER_BLOCK = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u;
 const KEBAB_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
-const THREE_PART = /(?<![\d.])(\d+\.\d+\.\d+)(?![\d.])/gu;
-const TWO_PART = /(?<![\d.])(\d+\.\d+)(?![\d.])/gu;
+
+/**
+ * Timing budgets for the fuzz pass.
+ *
+ * These are sanity bounds against catastrophic backtracking or an accidental
+ * quadratic scan, not benchmarks: a shared CI runner can stall for tens of
+ * milliseconds on a GC pause, so the per-input bound is far above the observed
+ * sub-millisecond parse and the total bound is far above the observed ~0.2s run.
+ */
+const PARSE_BUDGET_MS = 500;
+const TOTAL_FUZZ_BUDGET_MS = 30_000;
 
 /* -------------------------------------------------------------------- */
 /* Seeded PRNG and generation helpers                                    */
@@ -130,13 +141,25 @@ function makeUniqueName(rng, taken, prefix) {
 	}
 }
 
-function persistCounterexample(suite, counterexample) {
-	mkdirSync(dirname(FIXTURE_PATH), { recursive: true });
-	writeFileSync(
-		FIXTURE_PATH,
-		JSON.stringify({ suite, seeded: true, counterexamples: [counterexample] }, null, 2) + "\n",
-		"utf8"
-	);
+/**
+ * Persist one fuzz counterexample when explicitly requested.
+ *
+ * Writing a fixture into the repository from a failing test turns a red run
+ * into an unexplained working-tree change. The default is therefore a no-op;
+ * setting OPENGIS_PERSIST_COUNTEREXAMPLE to a directory writes
+ * "property-corpus.json" there for later triage.
+ *
+ * @param suite - the property suite name.
+ * @param counterexample - the JSON-serializable failure details.
+ * @returns the written path, or undefined when persistence is off.
+ */
+export function persistCounterexample(suite, counterexample) {
+	const directory = process.env.OPENGIS_PERSIST_COUNTEREXAMPLE;
+	if (typeof directory !== "string" || directory.length === 0) return undefined;
+	mkdirSync(directory, { recursive: true });
+	const path = join(directory, "property-corpus.json");
+	writeFileSync(path, JSON.stringify({ suite, seeded: true, counterexamples: [counterexample] }, null, 2) + "\n", "utf8");
+	return path;
 }
 
 /* -------------------------------------------------------------------- */
@@ -521,7 +544,7 @@ test("parseSkillFile: 10000 seeded fuzz documents throw a path-naming Error or r
 		}
 		const elapsed = performance.now() - before;
 		slowest = Math.max(slowest, elapsed);
-		assert.ok(elapsed < 50, label + ": took " + elapsed.toFixed(3) + "ms, above the 50ms per-input budget");
+		assert.ok(elapsed < PARSE_BUDGET_MS, label + ": took " + elapsed.toFixed(3) + "ms, above the " + PARSE_BUDGET_MS + "ms per-input sanity budget");
 		if (thrown === undefined) {
 			successes++;
 			assertWellFormedSkill(parsed, label);
@@ -573,8 +596,11 @@ test("parseSkillFile: 10000 seeded fuzz documents throw a path-naming Error or r
 	}
 	assert.ok(successes >= 4000, "all 4000 generated valid documents must parse, parsed " + successes);
 	assert.ok(rejections >= 4500, "all 4500 generated invalid documents must be rejected, rejected " + rejections);
-	assert.ok(slowest < 50, "the slowest parse took " + slowest.toFixed(3) + "ms");
-	assert.ok(performance.now() - startedAt < 5000, "the 10000-input pass must stay inside the 5s budget");
+	assert.ok(slowest < PARSE_BUDGET_MS, "the slowest parse took " + slowest.toFixed(3) + "ms, above the " + PARSE_BUDGET_MS + "ms sanity budget");
+	assert.ok(
+		performance.now() - startedAt < TOTAL_FUZZ_BUDGET_MS,
+		"the 10000-input pass must stay inside the " + TOTAL_FUZZ_BUDGET_MS + "ms sanity budget"
+	);
 });
 
 /* Named regression cases kept from the fuzz corpus: each one freezes a
@@ -1360,5 +1386,51 @@ test("findMarkdownLinkProblems: generated relative links yield one problem per b
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 		rmSync(outside, { recursive: true, force: true });
+	}
+});
+
+/* -------------------------------------------------------------------- */
+/* 6. catalog and fuzz-harness regressions                               */
+/* -------------------------------------------------------------------- */
+
+test("canonicalVendoredBytes keeps legacy-encoded bytes intact and normalizes only valid UTF-8 text", () => {
+	const gbk = Buffer.from([0xb8, 0xf1, 0xbc, 0xfe, 0x0d, 0x0a]);
+	assert.deepEqual(canonicalVendoredBytes(gbk), gbk, "GBK bytes with CRLF must be returned unchanged, not replaced with U+FFFD");
+	const binary = Buffer.from([0x61, 0x0d, 0x00, 0x62]);
+	assert.deepEqual(canonicalVendoredBytes(binary), binary, "a NUL byte still marks a binary file");
+	const invalidUtf8 = Buffer.from([0x61, 0xff, 0x0d, 0x0a]);
+	assert.deepEqual(canonicalVendoredBytes(invalidUtf8), invalidUtf8, "any invalid UTF-8 sequence disables text normalization");
+	assert.deepEqual(canonicalVendoredBytes(Buffer.from("a\r\nb\r\n")), Buffer.from("a\nb\n"));
+	assert.deepEqual(canonicalVendoredBytes(Buffer.from("plain\nlf\n")), Buffer.from("plain\nlf\n"));
+	const bomText = Buffer.from("\uFEFFa\r\nb");
+	assert.deepEqual(canonicalVendoredBytes(bomText), Buffer.from("\uFEFFa\nb"), "a UTF-8 BOM survives CRLF normalization");
+	const bomBytes = Buffer.from([0xef, 0xbb, 0xbf, 0x61]);
+	assert.deepEqual(canonicalVendoredBytes(bomBytes), bomBytes, "a BOM-only prefix is not stripped");
+	const loneCr = Buffer.from("a\rb");
+	assert.deepEqual(canonicalVendoredBytes(loneCr), loneCr, "only CRLF pairs are collapsed");
+});
+
+test("persistCounterexample writes only when OPENGIS_PERSIST_COUNTEREXAMPLE names a directory", () => {
+	const saved = process.env.OPENGIS_PERSIST_COUNTEREXAMPLE;
+	const directory = mkdtempSync(join(tmpdir(), "opengis-property-persist-"));
+	try {
+		delete process.env.OPENGIS_PERSIST_COUNTEREXAMPLE;
+		assert.equal(persistCounterexample("parseSkillFile", { name: "unexpected-success" }), undefined);
+		assert.equal(existsSync(join(ROOT, "test", "fixtures", "property-corpus.json")), false, "a failing property must not dirty the repository");
+		process.env.OPENGIS_PERSIST_COUNTEREXAMPLE = "";
+		assert.equal(persistCounterexample("parseSkillFile", { name: "unexpected-success" }), undefined, "an empty variable disables persistence");
+		const target = join(directory, "nested", "out");
+		process.env.OPENGIS_PERSIST_COUNTEREXAMPLE = target;
+		const path = persistCounterexample("parseSkillFile", { name: "unexpected-rejection", detail: "boom" });
+		assert.equal(path, join(target, "property-corpus.json"));
+		assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), {
+			suite: "parseSkillFile",
+			seeded: true,
+			counterexamples: [{ name: "unexpected-rejection", detail: "boom" }]
+		});
+	} finally {
+		if (saved === undefined) delete process.env.OPENGIS_PERSIST_COUNTEREXAMPLE;
+		else process.env.OPENGIS_PERSIST_COUNTEREXAMPLE = saved;
+		rmSync(directory, { recursive: true, force: true });
 	}
 });

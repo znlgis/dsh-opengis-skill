@@ -37,6 +37,58 @@ export function defaultSink() {
 	return { log: (line) => console.log(line), error: (line) => console.error(line) };
 }
 
+const USAGE = "Usage: node scripts/check-adaptations.mjs [--help] [skill...]";
+
+/** Thrown for malformed command lines; cli() turns it into exit code 2. */
+export class UsageError extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "UsageError";
+	}
+}
+
+/**
+ * Parse the command line strictly: positionals are skill names, --help prints
+ * usage and any other flag is an error instead of being treated as a skill.
+ *
+ * @param args - arguments after the script path.
+ * @returns {{ help: boolean, names: string[] }}.
+ * @throws {UsageError} when an unknown flag is given.
+ */
+export function parseArguments(args) {
+	const options = { help: false, names: [] };
+	for (const argument of args) {
+		if (argument === "--help" || argument === "-h") options.help = true;
+		else if (argument.startsWith("-")) throw new UsageError("unknown argument: " + argument);
+		else options.names.push(argument);
+	}
+	return options;
+}
+
+/**
+ * CLI entry: parse arguments, print usage or run the check.
+ *
+ * @param args - arguments after the script path.
+ * @param options - injectable root and sink for tests.
+ * @returns the process exit code.
+ */
+export function cli(args, options = {}) {
+	const out = options.out ?? defaultSink();
+	let parsed;
+	try {
+		parsed = parseArguments(args);
+	} catch (cause) {
+		out.error("check-adaptations: " + (cause instanceof Error ? cause.message : String(cause)));
+		out.error(USAGE);
+		return 2;
+	}
+	if (parsed.help) {
+		out.log(USAGE);
+		return 0;
+	}
+	return run(options.root ?? root, parsed.names, out);
+}
+
 export function run(repositoryRoot, requested, out) {
 	const adaptationRoot = join(repositoryRoot, ADAPTATION_DIRECTORY);
 	const assetsRoot = join(repositoryRoot, "assets");
@@ -66,5 +118,5 @@ export function run(repositoryRoot, requested, out) {
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	process.exitCode = run(root, process.argv.slice(2), defaultSink());
+	process.exitCode = cli(process.argv.slice(2));
 }

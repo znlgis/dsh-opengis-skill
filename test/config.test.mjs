@@ -8,16 +8,20 @@ import {
 	DEFAULT_DISCOVERY,
 	DEFAULT_REMEMBER,
 	EXTRA_TOOL_IDS,
+	MAX_CACHE_TTL_MS,
+	MAX_PROBE_TIMEOUT_MS,
 	configuredLibraries,
 	hasExplicitPath,
 	isConfiguredTool,
 	normalizeConfig,
+	normalizeConfiguredPath,
 	normalizeDiscovery,
 	normalizePrefer,
 	normalizeRemember,
 	normalizeRuntimes,
 	normalizeTools
 } from "../lib/config.js";
+import { recipesOfLibrary } from "../lib/recipes.js";
 import { createProvider } from "../lib/index.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -69,7 +73,7 @@ test("tools config normalizes aliases to canonical library ids", () => {
 	assert.deepEqual(configuredLibraries(config), ["gdal", "qgis", "docker"]);
 	assert.equal(hasExplicitPath(undefined, "gdal"), false);
 	assert.equal(hasExplicitPath({ tools: { gdal: {} } }, "gdal"), false);
-	assert.deepEqual(normalizeTools({ gdal: { root: "C:/a" }, GDAL: { root: "D:/b" } }), { gdal: { root: "D:/b" } });
+	assert.throws(() => normalizeTools({ gdal: { root: "C:/a" }, GDAL: { root: "D:/b" } }), /duplicate alias "GDAL"/u);
 });
 
 test("a missing configured path is not a configuration error", () => {
@@ -94,6 +98,10 @@ test("unknown tools and malformed fields are rejected loudly", () => {
 		{ tools: { gdal: { binaries: [] } } },
 		{ tools: { gdal: { binaries: { gdalinfo: "" } } } },
 		{ tools: { gdal: { binaries: { "": "C:/x" } } } },
+		{ tools: { gdal: { binaries: { bogus: "C:/x.exe" } } } },
+		{ tools: { gdal: { binaries: { notepad: "C:/Windows/notepad.exe" } } } },
+		{ tools: { gdal: { env: { MY_API_TOKEN: "secret" } } } },
+		{ tools: { gdal: { env: { GDAL_HTTP_HEADER: "Authorization: Basic abc" } } } },
 		{ tools: { gdal: { env: [] } } },
 		{ tools: { gdal: { env: { "NOT VALID": "x" } } } },
 		{ tools: { gdal: { env: { GDAL_DATA: 1 } } } },
@@ -104,7 +112,13 @@ test("unknown tools and malformed fields are rejected loudly", () => {
 		{ discovery: { extraPaths: [1] } },
 		{ discovery: { probeTimeoutMs: 0 } },
 		{ discovery: { probeTimeoutMs: 1.5 } },
+		{ discovery: { probeTimeoutMs: 60001 } },
+		{ discovery: { probeTimeoutMs: Number.NaN } },
+		{ discovery: { probeTimeoutMs: Number.POSITIVE_INFINITY } },
 		{ discovery: { cacheTtlMs: -1 } },
+		{ discovery: { cacheTtlMs: 86400001 } },
+		{ discovery: { cacheTtlMs: 1.5 } },
+		{ discovery: { cacheTtlMs: Number.NaN } },
 		{ prefer: "gdal" },
 		{ prefer: ["nope"] },
 		{ prefer: [""] },
@@ -120,7 +134,12 @@ test("unknown tools and malformed fields are rejected loudly", () => {
 	}
 	assert.throws(() => normalizeConfig({ tools: { nope: {} } }), /unknown tool "nope"/u);
 	assert.throws(() => normalizeConfig({ tools: { gdal: { root: "" } } }), /tools\.gdal\.root/u);
+	assert.throws(() => normalizeConfig({ tools: { gdal: { binaries: { bogus: "C:/x.exe" } } } }), /unknown executable "bogus"/u);
+	assert.throws(() => normalizeConfig({ tools: { gdal: { env: { MY_API_TOKEN: "secret" } } } }), /MY_API_TOKEN/u);
+	assert.throws(() => normalizeConfig({ tools: { gdal: { env: { GDAL_HTTP_HEADER: "Authorization: Basic abc" } } } }), /GDAL_HTTP_HEADER/u);
 	assert.throws(() => normalizeConfig({ discovery: { probeTimeoutMs: 0 } }), /discovery\.probeTimeoutMs/u);
+	assert.throws(() => normalizeConfig({ discovery: { probeTimeoutMs: 60001 } }), /between 1 and 60000/u);
+	assert.throws(() => normalizeConfig({ discovery: { cacheTtlMs: 86400001 } }), /between 0 and 86400000/u);
 	assert.throws(() => normalizeConfig({ prefer: ["nope"] }), /prefer/u);
 	assert.throws(() => normalizeConfig({ unknownKey: 1 }), /unknown field "unknownKey"/u);
 });
@@ -136,7 +155,7 @@ test("discovery, prefer and remember normalize valid values", () => {
 
 test("the documented config example parses and the real package stays loadable", () => {
 	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-	assert.equal(pkg.version, "0.9.0");
+	assert.equal(pkg.version, "1.0.0");
 	assert.match(pkg.engines.dsh, /^>=0\.2\.0-rc\.2 <0\.5\.0-0$/u);
 	const example = {
 		scenario: "web",
@@ -178,8 +197,11 @@ test("runtimes normalize aliases, string/object forms and env maps", () => {
 	assert.deepEqual(normalizeRuntimes({ qgis: { root: "C:/QGIS" }, "qgis-ltr": "C:/QGIS-LTR" }), { qgis: { path: "C:/QGIS" }, "qgis-ltr": { path: "C:/QGIS-LTR" } });
 	assert.deepEqual(normalizeRuntimes({ java: { path: "C:/JDK/bin/java.exe", env: { JAVA_HOME: "C:/JDK" } } }), { java: { path: "C:/JDK/bin/java.exe", env: { JAVA_HOME: "C:/JDK" } } });
 	assert.deepEqual(normalizeRuntimes({ node: { env: { NODE_ENV: "development" } } }), { node: { env: { NODE_ENV: "development" } } });
-	// Later aliases merge into the same canonical entry.
-	assert.deepEqual(normalizeRuntimes({ "qgis-lts": "C:/LTS", "qgis-ltr": { path: "D:/LTS" } }), { "qgis-ltr": { path: "D:/LTS" } });
+	// Duplicate aliases for the same canonical runtime are rejected instead of silently overwriting.
+	assert.throws(() => normalizeRuntimes({ "qgis-lts": "C:/LTS", "qgis-ltr": { path: "D:/LTS" } }), /more than once/u);
+	assert.throws(() => normalizeRuntimes({ py: "C:/py", python: "D:/py" }), /duplicate alias "python"/u);
+	assert.throws(() => normalizeRuntimes({ python: {} }), /must configure at least a path or env/u);
+	assert.throws(() => normalizeRuntimes({ node: { env: {} } }), /must configure at least a path or env/u);
 	assert.throws(() => normalizeRuntimes("C:/x"), /runtimes" must be an object/u);
 	assert.throws(() => normalizeRuntimes([]), /runtimes" must be an object/u);
 	assert.throws(() => normalizeRuntimes({ nope: "C:/x" }), /unknown runtime "nope"/u);
@@ -238,4 +260,98 @@ test("runtime entries cover every library of their runtime, with tools overridin
 	assert.equal(isConfiguredTool(undefined, "gdal"), false);
 	assert.deepEqual(configuredLibraries(undefined), []);
 	assert.deepEqual(configuredLibraries(normalizeConfig({ runtimes: { "qgis-lts": "C:/LTS" } })), ["qgis"]);
+});
+
+test("configured paths are trimmed and unquoted consistently", () => {
+	assert.equal(normalizeConfiguredPath("  C:/OSGeo4W  "), "C:/OSGeo4W");
+	assert.equal(normalizeConfiguredPath('"C:/Program Files/QGIS 3.44"'), "C:/Program Files/QGIS 3.44");
+	assert.equal(normalizeConfiguredPath("'C:/Program Files/QGIS 3.44'"), "C:/Program Files/QGIS 3.44");
+	assert.equal(normalizeConfiguredPath('  "C:/QGIS"  '), "C:/QGIS");
+	assert.equal(normalizeConfiguredPath("C:/QGIS"), "C:/QGIS", "an inner quote is preserved when not paired");
+	assert.equal(normalizeConfiguredPath('"C:/QGIS\''), '"C:/QGIS\'', "mismatched quote characters are not stripped");
+	assert.equal(normalizeConfiguredPath("   "), undefined);
+	assert.equal(normalizeConfiguredPath('""'), undefined);
+	assert.equal(normalizeConfiguredPath(42), undefined);
+	const config = normalizeConfig({
+		runtimes: { qgis: '  "C:\\Program Files\\QGIS 3.44"  ', java: { path: " 'C:/JDK/bin/java.exe' ", env: { JAVA_HOME: "C:/JDK" } } },
+		tools: { gdal: { root: '  "C:/OSGeo4W"  ', binaries: { gdalinfo: " 'C:/OSGeo4W/bin/gdalinfo.exe' " } } },
+		discovery: { extraPaths: ['  "C:/OSGeo4W/bin"  ', " 'C:/QGIS/bin' "] }
+	});
+	assert.equal(config.runtimes.qgis.path, "C:\\Program Files\\QGIS 3.44");
+	assert.equal(config.runtimes.java.path, "C:/JDK/bin/java.exe");
+	assert.equal(config.tools.gdal.root, "C:/OSGeo4W");
+	assert.equal(config.tools.gdal.binaries.gdalinfo, "C:/OSGeo4W/bin/gdalinfo.exe");
+	assert.deepEqual(config.discovery.extraPaths, ["C:/OSGeo4W/bin", "C:/QGIS/bin"]);
+	assert.throws(() => normalizeConfig({ discovery: { extraPaths: ['""'] } }), /extraPaths/u);
+	assert.throws(() => normalizeConfig({ discovery: { extraPaths: ["  "] } }), /extraPaths/u);
+	assert.throws(() => normalizeConfig({ tools: { gdal: { root: '""' } } }), /tools\.gdal\.root/u);
+	assert.throws(() => normalizeConfig({ tools: { gdal: { binaries: { gdalinfo: "''" } } } }), /binaries/u);
+});
+
+test("discovery timings enforce integer bounds", () => {
+	assert.equal(MAX_PROBE_TIMEOUT_MS, 60000);
+	assert.equal(MAX_CACHE_TTL_MS, 86400000);
+	assert.equal(normalizeDiscovery({ probeTimeoutMs: 1 }).probeTimeoutMs, 1);
+	assert.equal(normalizeDiscovery({ probeTimeoutMs: 60000 }).probeTimeoutMs, 60000);
+	assert.equal(normalizeDiscovery({ cacheTtlMs: 0 }).cacheTtlMs, 0);
+	assert.equal(normalizeDiscovery({ cacheTtlMs: 86400000 }).cacheTtlMs, 86400000);
+	for (const bad of [0, 60001, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "3000"]) {
+		assert.throws(() => normalizeDiscovery({ probeTimeoutMs: bad }), /probeTimeoutMs/u, String(bad));
+	}
+	for (const bad of [-1, 86400001, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "300000"]) {
+		assert.throws(() => normalizeDiscovery({ cacheTtlMs: bad }), /cacheTtlMs/u, String(bad));
+	}
+});
+
+test("tools.binaries keys are validated dynamically against the library's owned executables", () => {
+	// Recipe binaries are accepted, including scripts such as gdal_calc.py.
+	const gdalBinaries = Object.fromEntries(recipesOfLibrary("gdal").flatMap((recipe) => recipe.binaries).map((binary) => [binary, "C:/OSGeo4W/bin/" + binary]));
+	assert.ok(Object.keys(gdalBinaries).length > 0);
+	assert.equal(normalizeTools({ gdal: { binaries: gdalBinaries } }).gdal.binaries.ogr2ogr, "C:/OSGeo4W/bin/ogr2ogr");
+	// A newly added recipe binary (for example ogrinfo) is accepted without hardcoding.
+	const hasOgrinfo = recipesOfLibrary("gdal").some((recipe) => recipe.binaries.includes("ogrinfo"));
+	if (hasOgrinfo) assert.equal(normalizeTools({ gdal: { binaries: { ogrinfo: "C:/OSGeo4W/bin/ogrinfo.exe" } } }).gdal.binaries.ogrinfo, "C:/OSGeo4W/bin/ogrinfo.exe");
+	else assert.throws(() => normalizeTools({ gdal: { binaries: { ogrinfo: "C:/OSGeo4W/bin/ogrinfo.exe" } } }), /unknown executable "ogrinfo"/u);
+	// QGIS allows qgis_process and the Windows batch wrappers.
+	assert.deepEqual(normalizeTools({ qgis: { binaries: { qgis_process: "C:/QGIS/bin/qgis_process.exe", "qgis_process-qgis-ltr.bat": "C:/QGIS/bin/qgis_process-qgis-ltr.bat" } } }).qgis.binaries, { qgis_process: "C:/QGIS/bin/qgis_process.exe", "qgis_process-qgis-ltr.bat": "C:/QGIS/bin/qgis_process-qgis-ltr.bat" });
+	// Runtime executables are accepted for libraries served by that runtime.
+	assert.equal(normalizeTools({ shapely: { binaries: { python: "C:/Python/python.exe" } } }).shapely.binaries.python, "C:/Python/python.exe");
+	assert.equal(normalizeTools({ geotools: { binaries: { java: "C:/JDK/bin/java.exe" } } }).geotools.binaries.java, "C:/JDK/bin/java.exe");
+	// Docker is an extra tool id; its own binary and service binaries are accepted.
+	assert.equal(normalizeTools({ docker: { binaries: { docker: "C:/Docker/docker.exe" } } }).docker.binaries.docker, "C:/Docker/docker.exe");
+	assert.equal(normalizeTools({ postgis: { binaries: { psql: "C:/pg/psql.exe" } } }).postgis.binaries.psql, "C:/pg/psql.exe");
+	// Node libraries own no executable; only workspace/node-dep discovery applies.
+	assert.throws(() => normalizeTools({ leaflet: { binaries: { node: "C:/node.exe" } } }), /unknown executable "node"/u);
+	assert.throws(() => normalizeTools({ gdal: { binaries: { qgis_process: "C:/QGIS/qgis_process.exe" } } }), /owned executables are/u);
+	assert.throws(() => normalizeTools({ docker: { binaries: { nope: "C:/x.exe" } } }), /unknown executable "nope"/u);
+});
+
+test("config env rejects credentials consistently with prefs while allowing setup variables", () => {
+	const safe = normalizeConfig({
+		runtimes: {
+			python: { path: "C:/Python/python.exe", env: { PYTHONPATH: "C:/libs", QT_QPA_PLATFORM: "offscreen" } },
+			java: { path: "C:/JDK/bin/java.exe", env: { JAVA_HOME: "C:/JDK" } },
+			dotnet: { path: "C:/dotnet/dotnet.exe", env: { DOTNET_ROOT: "C:/dotnet" } },
+			qgis: { path: "C:/QGIS", env: { QGIS_PREFIX_PATH: "C:/QGIS", QT_PLUGIN_PATH: "C:/QGIS/plugins" } }
+		},
+		tools: {
+			gdal: { root: "C:/OSGeo4W", env: { GDAL_DATA: "C:/OSGeo4W/share/gdal", PROJ_LIB: "C:/OSGeo4W/share/proj", PROJ_DATA: "C:/OSGeo4W/share/proj", PATH: "C:/OSGeo4W/bin", GRASS_ADDON_BASE: "C:/GRASS/addons" } }
+		}
+	});
+	assert.equal(safe.tools.gdal.env.GDAL_DATA, "C:/OSGeo4W/share/gdal");
+	assert.equal(safe.runtimes.python.env.QT_QPA_PLATFORM, "offscreen");
+	const badEnvs = [
+		["runtimes.python MY_TOKEN", { runtimes: { python: { path: "C:/py", env: { MY_TOKEN: "secret" } } } }, "MY_TOKEN"],
+		["runtimes.python HTTP_PROXY", { runtimes: { python: { env: { HTTP_PROXY: "http://user:pass@host" } } } }, "HTTP_PROXY"],
+		["runtimes.java OPENAI_KEY", { runtimes: { java: { env: { OPENAI_KEY: "sk-abcdefghijklmnop" } } } }, "OPENAI_KEY"],
+		["tools.gdal HTTPS_PROXY", { tools: { gdal: { env: { HTTPS_PROXY: "http://user:pass@host" } } } }, "HTTPS_PROXY"],
+		["tools.gdal DATABASE_URL", { tools: { gdal: { env: { DATABASE_URL: "postgres://user:pass@host/db" } } } }, "DATABASE_URL"],
+		["tools.gdal token value", { tools: { gdal: { env: { SOME_VAR: "token=abc" } } } }, "SOME_VAR"],
+		["tools.gdal GDAL_HTTP_HEADER", { tools: { gdal: { env: { GDAL_HTTP_HEADER: "Authorization: Basic abc" } } } }, "GDAL_HTTP_HEADER"],
+		["tools.gdal secret prefix", { tools: { gdal: { env: { SOME_VAR: "ghp_abcdefghijklmnop" } } } }, "SOME_VAR"]
+	];
+	for (const [label, config, variable] of badEnvs) {
+		assert.throws(() => normalizeConfig(config), /rejects sensitive environment variable/u, label);
+		assert.throws(() => normalizeConfig(config), new RegExp(variable), label + " names the variable");
+	}
 });

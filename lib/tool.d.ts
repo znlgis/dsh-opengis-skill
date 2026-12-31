@@ -1,6 +1,6 @@
 import type { OpenGisNormalizedConfig } from "./config.js";
 import type { OpenGisIntentStore } from "./intent.js";
-import type { OpenGisPrefsStore } from "./prefs.js";
+import type { OpenGisPrefsDocument, OpenGisPrefsStore } from "./prefs.js";
 import type { OpenGisDiscoveryOptions, OpenGisDiscoverySnapshot } from "./probe.js";
 
 export declare const TOOL_NAME: "opengis_decide";
@@ -24,6 +24,13 @@ export interface OpenGisPluginRuntime {
 	configError: string | null;
 	intent: OpenGisIntentStore;
 	prefs: OpenGisPrefsStore;
+	/** Merged view (file + plugin-instance memory overlay) used by discovery and inspect. */
+	prefsView: OpenGisPrefsStore & { readOnly(): OpenGisPrefsDocument; file: string | undefined };
+	/** Plugin-instance in-memory overrides (not persisted). */
+	sessionPrefs: Map<string, Record<string, unknown>>;
+	sessionRuntimes: Map<string, Record<string, unknown>>;
+	/** Clear plugin-instance in-memory overrides and invalidate discovery. */
+	clearSessionOverrides(): { prefs: number; runtimes: number; total: number };
 	discovery: { discover(request?: { refresh?: boolean }): { snapshot: OpenGisDiscoverySnapshot; cached: boolean; cachedAt: string; ttlMs: number }; invalidate(): void; readonly ttlMs: number };
 	visibleSkills: readonly string[] | undefined;
 	getContext(): { userQuestions?: { ask?: (request: Record<string, unknown>) => Promise<unknown> } };
@@ -31,4 +38,4 @@ export interface OpenGisPluginRuntime {
 export declare function buildInspect(options: { config: OpenGisNormalizedConfig; snapshot: OpenGisDiscoverySnapshot | undefined; preferences?: unknown; preferencesFile?: string | null; configError?: string | null }): Record<string, unknown>;
 export declare function resolveUserPath(raw: unknown, library: string, io?: Record<string, unknown>): { ok: true; kind: "root" | "binary"; path: string } | { ok: false; error: string };
 export declare function createDecideTool(plugin: OpenGisPluginRuntime): OpenGisToolDefinition;
-export declare function createPluginRuntime(options?: Record<string, unknown> & OpenGisDiscoveryOptions & { visibleSkills?: readonly string[]; getContext?: () => { userQuestions?: unknown }; intent?: OpenGisIntentStore; prefs?: OpenGisPrefsStore; dataRoot?: string; prefsFile?: string; prefsMemory?: boolean; config?: unknown }): OpenGisPluginRuntime;
+export declare function createPluginRuntime(options?: Record<string, unknown> & OpenGisDiscoveryOptions & { visibleSkills?: readonly string[]; getContext?: () => { userQuestions?: unknown }; intent?: OpenGisIntentStore; prefs?: OpenGisPrefsStore; sessionPrefs?: Map<string, Record<string, unknown>>; sessionRuntimes?: Map<string, Record<string, unknown>>; dataRoot?: string; prefsFile?: string; prefsMemory?: boolean; config?: unknown }): OpenGisPluginRuntime;

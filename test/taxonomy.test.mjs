@@ -163,6 +163,31 @@ test("keywordScores tolerates a missing description and unknown skills", () => {
 	assert.deepEqual(keywordsOf("not-in-the-taxonomy"), []);
 });
 
+test("groupsOf and keywordsOf ignore inherited Object.prototype members", () => {
+	for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+		assert.deepEqual(groupsOf(name), [], name + " must not resolve through the prototype chain");
+		assert.deepEqual(keywordsOf(name), [], name + " must not resolve through the prototype chain");
+	}
+	assert.deepEqual(keywordScores([{ name: "constructor" }], "anything"), [{ name: "constructor", score: 0 }]);
+	assert.deepEqual(groupsOf("gdal"), ["data"], "real skills still resolve");
+});
+
+test("normalizeSelection trims string entries and rejects whitespace-only ones", () => {
+	assert.deepEqual(normalizeSelection({ groups: [" data "], skills: [" gdal "], exclude: [" jts "] }, skills), {
+		groups: ["data"],
+		only: ["gdal"],
+		exclude: ["jts"],
+		scenario: null
+	});
+	assert.throws(() => normalizeSelection({ groups: ["   "] }, skills), /must be an array of non-empty strings/u);
+	assert.throws(() => normalizeSelection({ skills: ["\t"] }, skills), /must be an array of non-empty strings/u);
+	assert.throws(() => normalizeSelection({ exclude: [""] }, skills), /must be an array of non-empty strings/u);
+	assert.throws(() => normalizeSelection({ skills: [" gdal ", "ghost"] }, skills), /unknown skill "ghost"/u);
+	const trimmed = selectSkills(skills, normalizeSelection({ groups: [" data "], exclude: [" gdal "] }, skills));
+	assert.ok(trimmed.length > 0);
+	assert.equal(trimmed.some((skill) => skill.name === "gdal"), false);
+});
+
 test("taxonomyProblems reports unlisted taxonomy keys and incomplete skills", () => {
 	const unlisted = taxonomyProblems([]);
 	assert.equal(unlisted.every((problem) => problem.startsWith("lib/taxonomy.js:")), true);
@@ -187,4 +212,3 @@ test("exclude beats an explicit allow list and groups keep the catalog order", (
 	const expected = names.filter((name) => selected.some((skill) => skill.name === name));
 	assert.deepEqual(selected.map((skill) => skill.name), expected);
 });
-

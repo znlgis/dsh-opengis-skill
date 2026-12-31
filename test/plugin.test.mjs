@@ -5,7 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { listAdaptations, COMMON_HEADING, SKILL_HEADING } from "../lib/adaptations.js";
-import { hashFiles, listFiles } from "../lib/catalog.js";
+import { hashFiles, listFiles, readSkillCatalog } from "../lib/catalog.js";
+import { normalizeConfig } from "../lib/config.js";
 import { apply, createProvider, inject, name } from "../lib/index.js";
 import { findMarkdownLinkProblems } from "../lib/markdown-links.js";
 import { isSkillName, parseSkillFile } from "../lib/skill-file.js";
@@ -301,4 +302,38 @@ test("get() accepts a lookup without context", async () => {
 	assert.equal(definition.name, candidate.name);
 });
 
+test("createProvider reuses a preloaded catalog and normalized config without rescanning assets", async (t) => {
+	const fixture = createScratchProvider(t);
+	const skills = readSkillCatalog(fixture.assets);
+	// The asset root intentionally does not exist: a provider that rescanned it
+	// would fail, so listing proves the catalog came from apply().
+	const missingAssets = join(fixture.directory, "missing-assets");
+	const normalized = normalizeConfig({}, skills);
+	const preloaded = createProvider({ assetRoot: missingAssets, adaptationRoot: fixture.adaptations, skills, normalized });
+	const listed = await preloaded.list({});
+	assert.deepEqual(listed.map((candidate) => candidate.name), ["alpha"]);
+	const skillsOnly = createProvider({ assetRoot: missingAssets, adaptationRoot: fixture.adaptations, config: { groups: [] }, skills });
+	assert.deepEqual((await skillsOnly.list({})).map((candidate) => candidate.name), ["alpha"], "a preloaded catalog still normalizes the supplied config once");
+});
 
+test("apply keeps the provider alive when tool registration fails and warns through the host logger", async () => {
+	const warnings = [];
+	const listeners = [];
+	let provider;
+	const host = {
+		skills: {
+			registerProvider(create) {
+				provider = create({ signal: new AbortController().signal });
+				return () => {};
+			}
+		},
+		tools: { register: () => { throw new Error("duplicate opengis_decide"); } },
+		on: (event, handler) => { listeners.push([event, handler]); return () => {}; },
+		logger: { warn: (line) => warnings.push(String(line)) }
+	};
+	apply(host, {});
+	assert.equal(provider.name, "opengis");
+	assert.deepEqual((await provider.list({})).length, 45, "the provider keeps listing all 45 skills");
+	assert.deepEqual(listeners.map(([event]) => event), ["agent/inbox/claimed"], "the guard is not registered without the tool");
+	assert.equal(warnings.some((line) => line.includes("opengis_decide registration failed")), true, "the duplicate registration is reported");
+});

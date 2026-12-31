@@ -114,6 +114,30 @@ function scanTemplate(source, start) {
 }
 
 /**
+ * Report whether a slash inside a template substitution starts a regular
+ * expression instead of a division. Without this, a regex such as /}/ terminates
+ * the substitution early and the rest of the template is mis-tokenized as code.
+ *
+ * @param source - the complete source text.
+ * @param index - index of the slash.
+ * @returns whether the slash starts a regex literal.
+ */
+function templateRegexAllowed(source, index) {
+	let cursor = index - 1;
+	// The slash is inside a ${...} body, so there is always a preceding character.
+	while (cursor > 0 && /\s/u.test(source[cursor])) cursor--;
+	const previous = source[cursor];
+	if ("([{,;:?=!&|+-*%^~<>/".includes(previous)) return true;
+	if (previous === ")" || previous === "]" || previous === "}" || previous === "\"" || previous === "'" || previous === "\u0060") return false;
+	// A word ends an expression, so a slash after it is a division, unless the
+	// word is a keyword that expects an expression (for example return /x/).
+	let wordStart = cursor;
+	while (wordStart >= 0 && /[A-Za-z0-9_$]/u.test(source[wordStart])) wordStart--;
+	const word = source.slice(wordStart + 1, cursor + 1);
+	return /[A-Za-z_$]/u.test(previous) && KEYWORDS_BEFORE_EXPRESSION.has(word);
+}
+
+/**
  * Read one dollar-brace substitution body until its matching closing brace.
  *
  * @param source - the complete source text.
@@ -145,6 +169,10 @@ function scanTemplateExpression(source, start) {
 		if (character === "/" && source[index + 1] === "*") {
 			const close = source.indexOf("*/", index + 2);
 			index = close === -1 ? source.length : close + 2;
+			continue;
+		}
+		if (character === "/" && templateRegexAllowed(source, index)) {
+			index = scanRegex(source, index);
 			continue;
 		}
 		if (character === "{") {
@@ -230,8 +258,9 @@ function isDigit(code) {
  * Tokenize JavaScript source into significant tokens.
  *
  * Whitespace and comments are dropped; literals keep their complete text so no
- * operator can rewrite their contents by accident. Each token records its byte
- * range and starting line, which is what a mutation report needs.
+ * operator can rewrite their contents by accident. Each token records its
+ * UTF-16 code-unit range (a normal JavaScript string slice, not UTF-8 bytes)
+ * and starting line, which is what a mutation report needs.
  *
  * @param source - the complete source text.
  * @returns the significant tokens in source order.
@@ -491,10 +520,13 @@ function numericLiterals(tokens, source, emit) {
 	for (const token of tokens) {
 		if (token.type !== "number") continue;
 		const raw = token.value;
+		// Numeric separators are legal in every radix (0x1_0, 0b1_0, 0o1_0, 1_000);
+		// parseInt stops at the underscore, so strip it before parsing.
+		const digits = raw.slice(2).replaceAll("_", "");
 		let replacement;
-		if (raw.startsWith("0x") || raw.startsWith("0X")) replacement = "0x" + (parseInt(raw.slice(2), 16) + 1).toString(16);
-		else if (raw.startsWith("0b") || raw.startsWith("0B")) replacement = "0b" + (parseInt(raw.slice(2).replaceAll("_", ""), 2) + 1).toString(2);
-		else if (raw.startsWith("0o") || raw.startsWith("0O")) replacement = "0o" + (parseInt(raw.slice(2).replaceAll("_", ""), 8) + 1).toString(8);
+		if (raw.startsWith("0x") || raw.startsWith("0X")) replacement = "0x" + (parseInt(digits, 16) + 1).toString(16);
+		else if (raw.startsWith("0b") || raw.startsWith("0B")) replacement = "0b" + (parseInt(digits, 2) + 1).toString(2);
+		else if (raw.startsWith("0o") || raw.startsWith("0O")) replacement = "0o" + (parseInt(digits, 8) + 1).toString(8);
 		else {
 			const value = Number(raw.replaceAll("_", ""));
 			if (!Number.isFinite(value)) continue;
@@ -676,8 +708,9 @@ const GENERATORS = [
  * The result is deterministic: mutants are deduplicated and sorted by source
  * position, operator id and replacement text, so the same input always yields
  * the same list. The old and new texts are the exact texts the engine writes;
- * start and end are byte offsets into the original source, so the engine can
- * restore a file by writing back the bytes it read.
+ * start and end are character offsets (UTF-16 code units, i.e. JavaScript
+ * string indices, not UTF-8 bytes) into the original source, so the engine can
+ * replace one range and restore the file from the bytes it read.
  *
  * @param source - the complete source text of one JavaScript module.
  * @returns the mutants in deterministic order.

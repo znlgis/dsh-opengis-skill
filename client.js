@@ -22,8 +22,9 @@
  * after a save (the host reloads the plugin row after an ordinary config field
  * changes).
  *
- * Zero build step: plain ES5-compatible JavaScript with React.createElement
- * from the page's shared module table, following the DSH decoration template.
+ * Zero build step: plain modern browser JavaScript (no transpilation, no
+ * bundler) using React.createElement from the page's shared module table,
+ * following the DSH decoration template.
  */
 
 window.__ModuleLoader__.load({
@@ -50,12 +51,17 @@ window.__ModuleLoader__.load({
         refresh: "重新探测工具",
         refreshing: "正在探测本机工具…",
         refreshDone: "已完成本机工具探测。",
+        refreshFailed: "重新探测失败",
         save: "保存配置",
         saving: "正在保存…",
         saved: "配置已保存，插件正在重新加载；稍后将自动刷新状态。",
         saveFailed: "保存配置失败",
         noEditor: "当前宿主不支持从面板保存配置（缺少 configEditor 或插件入口）；你仍可在 cordis.patch.yml 中手动编辑。",
         stale: "插件重新加载后，本页状态可能短暂过期，请点“重新探测工具”或刷新页面。",
+        noChanges: "没有需要保存的更改。",
+        invalidConfig: "配置校验未通过，请先修正字段旁的错误：",
+        autoRefreshFailed: "保存后的自动刷新失败",
+        requestTimeout: "请求超时：结果未知，可能已保存，请刷新状态后再确认。",
         tabs: {
           runtimes: "运行时与工具",
           catalog: "技能目录",
@@ -80,13 +86,16 @@ window.__ModuleLoader__.load({
         runtimeVersionLabel: "版本",
         runtimeCheckedLabel: "已检查位置",
         runtimeClearHint: "清空输入框后保存即可移除该运行时的显式配置。",
+        runtimeStatusSource: "{status}（{source}）",
         advancedTitle: "高级：按库覆盖（tools）",
         toolsDesc: "可选。root 是安装根目录（自动查找 bin/root 下的可执行文件）；可执行文件路径精确指定某个命令；env 只注入该工具的探测子进程，凭据类变量会被拒绝。通常不需要，优先使用上面的运行时配置。",
         toolsAdd: "添加库",
         toolsNone: "尚未显式配置任何库。",
         root: "根目录",
         binaries: "可执行文件路径（每行 名称=路径）",
+        binariesExample: "示例：gdalinfo=/usr/bin/gdalinfo 或 C:\\OSGeo4W\\bin\\gdalinfo.exe",
         env: "环境变量（每行 名称=值）",
+        envExample: "示例：GDAL_DATA=/usr/share/gdal 或 C:\\OSGeo4W\\share\\gdal",
         remove: "移除",
         catalogTitle: "技能目录",
         catalogDesc: "默认展示全部 45 个技能；场景预设与分组会取并集；显式技能列表优先于预设/分组；排除列表最后生效。",
@@ -104,18 +113,16 @@ window.__ModuleLoader__.load({
         cacheTtlMs: "发现缓存 TTL（毫秒）",
         prefer: "偏好库顺序（每行一个，同分时优先）",
         remember: "允许确认卡片询问是否记住路径",
+        probeTimeoutInvalid: "请输入 1 到 60000 之间的整数（毫秒）。",
+        cacheTtlInvalid: "请输入 0 到 86400000 之间的整数（毫秒）。",
         statusTitle: "本机工具状态",
         statusDesc: "最近一次探测结果，按技能类别分组；缺失项会附已检查位置，可在终端运行 npm run diagnose -- --human 查看完整信息。",
         checkedAt: "最近探测",
-        available: "已发现",
-        missingCount: "缺失",
         libraries: "库",
         autoOn: "自动发现开启",
         autoOff: "自动发现关闭",
-        runtimeSummary: "运行时/套装",
         found: "已发现",
         missing: "缺失",
-        partial: "部分可用",
         source: "来源",
         rootLabel: "根目录",
         binLabel: "可执行文件",
@@ -126,7 +133,8 @@ window.__ModuleLoader__.load({
         categorySkills: "技能数",
         categoryNone: "该类别没有可探测项。",
         servicesTitle: "服务与镜像",
-        servicesDesc: "由 Docker 提供；这里只显示镜像状态，不自动拉取。远程已部署的 GeoServer/数据库无需本地镜像，也不由插件保存连接串或密码。",
+        servicesDesc: "有镜像要求的服务由 Docker 提供；这里只显示镜像状态，不自动拉取。远程已部署的 GeoServer/PostGIS 无需本地镜像，也不由插件保存连接串或密码。",
+        servicesSummary: "共 {count} 个服务，其中 {withImages} 个有镜像要求。",
         dockerTitle: "Docker CLI",
         dockerFound: "Docker 可用",
         dockerMissing: "未检测到 Docker",
@@ -136,28 +144,28 @@ window.__ModuleLoader__.load({
         imageUnknown: "未探测（需 Docker CLI）",
         servicesHint: "镜像缺失时可在终端按技能文档执行 docker pull；本面板不会自动拉取或启动容器。",
         noImages: "该服务没有镜像要求",
+        servicesNone: "没有可显示的服务。",
         prefsTitle: "已记住的偏好",
         prefsDesc: "这些是你在确认卡片中选择“记住”的路径/环境，保存在插件自有文件中，不写入 profile。按运行时记住一次即可覆盖同类全部技能。",
         prefsRuntimeGroup: "按运行时记住（runtimes）",
         prefsToolGroup: "按库覆盖（tools，高级）",
         prefsFile: "偏好文件",
+        prefsStatus: "文件状态",
         prefsExists: "文件存在",
         prefsMissing: "尚无偏好文件",
         prefsCount: "已记住项",
-        prefsRuntimeCount: "运行时",
-        prefsToolCount: "库覆盖",
         prefsNone: "尚未记住任何运行时或库。",
         prefsClear: "清空全部偏好",
         prefsRemove: "移除",
         prefsCleared: "已清空偏好。",
         prefsRemoved: "已移除偏好：",
         prefsFailed: "偏好操作失败",
+        prefsBreakdown: "{total}（运行时 {runtimes} / 库覆盖 {tools}）",
+        prefsSessionTitle: "本次会话临时偏好（仅内存）",
+        prefsSessionDesc: "来自确认卡片但未写入偏好文件的路径/环境；移除或清空后立即失效，重新探测不再使用。",
+        prefsSessionChip: "仅本次会话",
         confirmClear: "确定清空所有已记住的偏好？",
-        readOnly: "只读",
-        editable: "可编辑",
         none: "无",
-        close: "关闭",
-        errorPrefix: "错误：",
         summaryFound: "已发现工具/运行时",
         summaryFoundRuntimes: "已发现运行时",
         summaryMissing: "本机未发现",
@@ -172,7 +180,26 @@ window.__ModuleLoader__.load({
           workspace: "当前工作区",
           skill: "随包技能",
           missing: "未找到"
-        }
+        },
+        errorBodyTooLarge: "请求体过大",
+        errorBadJson: "请求体不是合法 JSON",
+        errorUnknownConfigField: "存在未知的配置字段",
+        errorEnvRejected: "环境变量被拒绝（疑似凭据或名称不合法）",
+        errorPreferenceNotFound: "没有找到要移除的已记住偏好",
+        errorConfigRejected: "配置未通过校验",
+        errorConfigUnavailable: "当前宿主不支持从面板保存配置",
+        errorPreferencesUnavailable: "偏好存储不可用",
+        errorBadRequest: "请求参数不合法",
+        errorEmptyPatch: "没有可保存的配置字段",
+        errorRuntimeUnavailable: "插件运行时不可用",
+        errorNotFound: "未找到面板接口",
+        errorMethodNotAllowed: "请求方法不被允许",
+        errorUnsupportedMediaType: "请求 Content-Type 必须是 application/json",
+        errorCrossOrigin: "已拒绝跨站请求",
+        errorCsrfRejected: "缺少或无效的面板请求头",
+        errorBadResponse: "服务器返回了无法解析的响应",
+        errorRequestFailed: "请求失败",
+        errorInternal: "服务器内部错误"
       },
       en: {
         title: "OpenGIS Skills settings",
@@ -183,12 +210,17 @@ window.__ModuleLoader__.load({
         refresh: "Re-detect tools",
         refreshing: "Detecting local tools…",
         refreshDone: "Local tool detection finished.",
+        refreshFailed: "Re-detection failed",
         save: "Save configuration",
         saving: "Saving…",
         saved: "Saved. The plugin is reloading; status refreshes shortly.",
         saveFailed: "Failed to save configuration",
         noEditor: "This host cannot save configuration from the panel (configEditor or plugin entry missing); edit cordis.patch.yml manually instead.",
         stale: "State may be briefly stale after reload; press Re-detect tools or refresh the page.",
+        noChanges: "No changes to save.",
+        invalidConfig: "Configuration validation failed; fix the fields marked below first:",
+        autoRefreshFailed: "Automatic refresh after saving failed",
+        requestTimeout: "Request timed out: the result is unknown and may already have been saved. Refresh the status before assuming it failed.",
         tabs: {
           runtimes: "Runtimes & tools",
           catalog: "Skill catalog",
@@ -213,13 +245,16 @@ window.__ModuleLoader__.load({
         runtimeVersionLabel: "Version",
         runtimeCheckedLabel: "Checked locations",
         runtimeClearHint: "Clear the input and save to remove the explicit configuration of that runtime.",
+        runtimeStatusSource: "{status} ({source})",
         advancedTitle: "Advanced: per-library override (tools)",
         toolsDesc: "Optional. root is the install root (bin/ and root are scanned); binaries pin exact executable paths; env is injected only into that tool's probe subprocess and credential-like names are rejected. Rarely needed: prefer the runtime entries above.",
         toolsAdd: "Add library",
         toolsNone: "No library override is configured.",
         root: "Root directory",
         binaries: "Executable paths (one Name=Path per line)",
+        binariesExample: "Example: gdalinfo=/usr/bin/gdalinfo or C:\\OSGeo4W\\bin\\gdalinfo.exe",
         env: "Environment variables (one Name=Value per line)",
+        envExample: "Example: GDAL_DATA=/usr/share/gdal or C:\\OSGeo4W\\share\\gdal",
         remove: "Remove",
         catalogTitle: "Skill catalog",
         catalogDesc: "All 45 skills are shown by default; scenario preset and groups union; explicit skill list wins over them; exclude applies last.",
@@ -237,18 +272,16 @@ window.__ModuleLoader__.load({
         cacheTtlMs: "Discovery cache TTL (ms)",
         prefer: "Preferred library order (one per line)",
         remember: "Let the confirmation card offer to remember paths",
+        probeTimeoutInvalid: "Enter an integer between 1 and 60000 (milliseconds).",
+        cacheTtlInvalid: "Enter an integer between 0 and 86400000 (milliseconds).",
         statusTitle: "Local tool status",
         statusDesc: "Latest probe result grouped by skill category. Missing entries list the checked locations; run npm run diagnose -- --human for full details.",
         checkedAt: "Last probe",
-        available: "Found",
-        missingCount: "Missing",
         libraries: "Libraries",
         autoOn: "Auto discovery on",
         autoOff: "Auto discovery off",
-        runtimeSummary: "Runtimes/bundles",
         found: "Found",
         missing: "Missing",
-        partial: "Partially available",
         source: "Source",
         rootLabel: "Root",
         binLabel: "Executables",
@@ -259,7 +292,8 @@ window.__ModuleLoader__.load({
         categorySkills: "Skills",
         categoryNone: "Nothing to probe in this category.",
         servicesTitle: "Services & images",
-        servicesDesc: "Provided by Docker. This page only reports image status and never pulls. Remotely deployed GeoServer/PostGIS need no local image; connection strings and passwords are never stored by the plugin.",
+        servicesDesc: "Services with image requirements are provided by Docker; this page only reports image status and never pulls. Remotely deployed GeoServer/PostGIS need no local image; connection strings and passwords are never stored by the plugin.",
+        servicesSummary: "{count} services, {withImages} with image requirements.",
         dockerTitle: "Docker CLI",
         dockerFound: "Docker available",
         dockerMissing: "Docker not detected",
@@ -269,28 +303,28 @@ window.__ModuleLoader__.load({
         imageUnknown: "Not probed (Docker CLI required)",
         servicesHint: "When an image is missing, run docker pull as described in the skill docs; this panel never pulls images or starts containers.",
         noImages: "No image required for this service",
+        servicesNone: "No services to show.",
         prefsTitle: "Remembered preferences",
         prefsDesc: "Paths/environments you chose to remember in a confirmation card. Stored in the plugin's own file, never in the profile. A runtime entry covers every skill of that runtime or bundle.",
         prefsRuntimeGroup: "Remembered runtimes (runtimes)",
         prefsToolGroup: "Per-library overrides (tools, advanced)",
         prefsFile: "Preferences file",
+        prefsStatus: "File status",
         prefsExists: "File exists",
         prefsMissing: "No preferences file yet",
         prefsCount: "Remembered entries",
-        prefsRuntimeCount: "Runtimes",
-        prefsToolCount: "Overrides",
         prefsNone: "No runtime or library is remembered yet.",
         prefsClear: "Clear all preferences",
         prefsRemove: "Remove",
         prefsCleared: "Preferences cleared.",
         prefsRemoved: "Removed preference: ",
         prefsFailed: "Preference operation failed",
+        prefsBreakdown: "{total} (runtimes {runtimes} / overrides {tools})",
+        prefsSessionTitle: "Session-only preferences (memory only)",
+        prefsSessionDesc: "Paths/environments from confirmation cards that were not persisted. Removing or clearing them takes effect immediately and re-detection no longer uses them.",
+        prefsSessionChip: "Session only",
         confirmClear: "Clear all remembered preferences?",
-        readOnly: "read-only",
-        editable: "editable",
         none: "None",
-        close: "Close",
-        errorPrefix: "Error: ",
         summaryFound: "Found tools/runtimes",
         summaryFoundRuntimes: "Found runtimes",
         summaryMissing: "Not found on this machine",
@@ -305,9 +339,55 @@ window.__ModuleLoader__.load({
           workspace: "Current workspace",
           skill: "Bundled skill",
           missing: "Not found"
-        }
+        },
+        errorBodyTooLarge: "The request body is too large",
+        errorBadJson: "The request body is not valid JSON",
+        errorUnknownConfigField: "The configuration contains an unknown field",
+        errorEnvRejected: "One or more environment variables were rejected (credential-like or invalid names)",
+        errorPreferenceNotFound: "The remembered preference to remove was not found",
+        errorConfigRejected: "The configuration failed validation",
+        errorConfigUnavailable: "This host cannot save configuration from the panel",
+        errorPreferencesUnavailable: "Preference storage is unavailable",
+        errorBadRequest: "Invalid request",
+        errorEmptyPatch: "No configuration fields to save",
+        errorRuntimeUnavailable: "The plugin runtime is unavailable",
+        errorNotFound: "Panel endpoint not found",
+        errorMethodNotAllowed: "Method not allowed",
+        errorUnsupportedMediaType: "Content-Type must be application/json",
+        errorCrossOrigin: "Cross-origin request rejected",
+        errorCsrfRejected: "Missing or invalid panel request header",
+        errorBadResponse: "The server returned an unreadable response",
+        errorRequestFailed: "Request failed",
+        errorInternal: "Internal server error"
       }
     };
+
+    var ERROR_KEYS = {
+      BODY_TOO_LARGE: "errorBodyTooLarge",
+      BAD_JSON: "errorBadJson",
+      UNKNOWN_CONFIG_FIELD: "errorUnknownConfigField",
+      ENV_REJECTED: "errorEnvRejected",
+      PREFERENCE_NOT_FOUND: "errorPreferenceNotFound",
+      CONFIG_REJECTED: "errorConfigRejected",
+      CONFIG_UNAVAILABLE: "errorConfigUnavailable",
+      PREFERENCES_UNAVAILABLE: "errorPreferencesUnavailable",
+      BAD_REQUEST: "errorBadRequest",
+      EMPTY_PATCH: "errorEmptyPatch",
+      RUNTIME_UNAVAILABLE: "errorRuntimeUnavailable",
+      NOT_FOUND: "errorNotFound",
+      METHOD_NOT_ALLOWED: "errorMethodNotAllowed",
+      UNSUPPORTED_MEDIA_TYPE: "errorUnsupportedMediaType",
+      CROSS_ORIGIN: "errorCrossOrigin",
+      CSRF_REJECTED: "errorCsrfRejected",
+      BAD_RESPONSE: "errorBadResponse",
+      REQUEST_FAILED: "errorRequestFailed",
+      REQUEST_TIMEOUT: "requestTimeout",
+      ABORTED: "requestTimeout",
+      INTERNAL_ERROR: "errorInternal"
+    };
+
+    /** Error codes generated by the browser module itself (their messages are not localized by the server). */
+    var CLIENT_ERROR_CODES = { BAD_RESPONSE: true, ABORTED: true, REQUEST_FAILED: true, FETCH_UNAVAILABLE: true };
 
     function detectLang(ctx) {
       var candidates = [];
@@ -326,6 +406,7 @@ window.__ModuleLoader__.load({
           if (typeof candidate === "string" && candidate.length > 0) return candidate.toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
           if (candidate && typeof candidate.getLocale === "function") {
             var snap = candidate.getLocale();
+            if (typeof snap === "string" && snap.length > 0) return snap.toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
             var active = snap && (snap.active || snap.locale || snap.language);
             if (typeof active === "string" && active.length > 0) return active.toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
           }
@@ -350,14 +431,71 @@ window.__ModuleLoader__.load({
       return value === undefined ? key : value;
     }
 
+    /** Fill {name} placeholders in one localized template. */
+    function format(template, values) {
+      var out = String(template);
+      for (var name in values) {
+        if (Object.prototype.hasOwnProperty.call(values, name)) out = out.split("{" + name + "}").join(String(values[name]));
+      }
+      return out;
+    }
+
+    /**
+     * Render one error for the active language.
+     *
+     * Known server error codes map to bilingual client strings (so English mode
+     * never shows a Chinese server message); unknown codes fall back to the
+     * server message.
+     */
+    function errorMessage(lang, error) {
+      var code = error && typeof error.code === "string" ? error.code : "";
+      var serverMessage = error && error.message ? String(error.message) : "";
+      var key = ERROR_KEYS[code];
+      if (key) {
+        if (lang === "zh" && !CLIENT_ERROR_CODES[code] && serverMessage.length > 0) return serverMessage;
+        return translate(lang, key);
+      }
+      if (serverMessage.length > 0) return serverMessage;
+      return translate(lang, error ? "errorRequestFailed" : "errorInternal");
+    }
+
+    /** Build one coded error. */
+    function makeError(message, code, status) {
+      var error = new Error(message);
+      if (code) error.code = code;
+      if (status !== undefined) error.status = status;
+      return error;
+    }
+
+
     // ── HTTP client (same-origin prefix route, cookie-authenticated by the page) ─────────
     function request(path, options) {
       var opts = options || {};
       var method = opts.method || "GET";
+      var external = opts.signal;
       var controller = typeof AbortController === "function" ? new AbortController() : null;
       var timer = null;
-      if (controller) timer = setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS);
-      var headers = { accept: "application/json" };
+      var onExternalAbort = null;
+      function stopTimer() {
+        if (timer !== null) { clearTimeout(timer); timer = null; }
+      }
+      function cleanup() {
+        stopTimer();
+        if (controller && external && onExternalAbort && typeof external.removeEventListener === "function") {
+          try { external.removeEventListener("abort", onExternalAbort); } catch (_) {}
+        }
+      }
+      if (controller) {
+        if (external) {
+          if (external.aborted) controller.abort();
+          else if (typeof external.addEventListener === "function") {
+            onExternalAbort = function () { controller.abort(); };
+            external.addEventListener("abort", onExternalAbort);
+          }
+        }
+        timer = setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS);
+      }
+      var headers = { accept: "application/json", "x-opengis-panel": "1" };
       var init = { method: method, credentials: "same-origin", headers: headers, cache: "no-store" };
       if (opts.body !== undefined) {
         headers["content-type"] = "application/json";
@@ -366,28 +504,42 @@ window.__ModuleLoader__.load({
       if (controller) init.signal = controller.signal;
       return Promise.resolve()
         .then(function () {
-          if (typeof fetch !== "function") throw new Error("fetch is unavailable");
+          if (typeof fetch !== "function") throw makeError("fetch is unavailable", "FETCH_UNAVAILABLE");
           return fetch(BASE + path, init);
         })
         .then(function (response) {
-          if (timer !== null) { clearTimeout(timer); timer = null; }
           return response.text().then(function (text) {
             var payload = null;
-            try { payload = text ? JSON.parse(text) : null; } catch (_) { payload = null; }
+            var parsed = true;
+            if (text) {
+              try { payload = JSON.parse(text); } catch (_) { parsed = false; payload = null; }
+            }
             if (!response.ok) {
-              var message = payload && payload.error && payload.error.message ? payload.error.message : "HTTP " + response.status;
-              var error = new Error(message);
-              error.code = payload && payload.error && payload.error.code ? payload.error.code : "HTTP_" + response.status;
-              error.status = response.status;
-              throw error;
+              var failure = payload && payload.error && typeof payload.error === "object" ? payload.error : null;
+              var message = failure && failure.message ? failure.message : "HTTP " + response.status;
+              var code = failure && failure.code ? failure.code : "HTTP_" + response.status;
+              throw makeError(message, code, response.status);
+            }
+            if (!parsed || payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+              throw makeError("Invalid JSON response from server", "BAD_RESPONSE", response.status);
+            }
+            if (payload.ok === false) {
+              var reason = payload.error && typeof payload.error === "object" ? payload.error : null;
+              throw makeError(reason && reason.message ? reason.message : "Request failed", reason && reason.code ? reason.code : "REQUEST_FAILED", response.status);
             }
             return payload;
           });
         })
-        .catch(function (error) {
-          if (timer !== null) { clearTimeout(timer); timer = null; }
-          throw error;
-        });
+        .then(
+          function (payload) { cleanup(); return payload; },
+          function (error) {
+            cleanup();
+            if (error && (error.name === "AbortError" || (controller && controller.signal && controller.signal.aborted))) {
+              throw makeError("request timed out or was aborted", "ABORTED");
+            }
+            throw error;
+          }
+        );
     }
 
     // ── Styles ────────────────────────────────────────────────────────────────────────────
@@ -466,6 +618,7 @@ window.__ModuleLoader__.load({
       ".ogis-cat-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}",
       ".ogis-runtime-meta{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;font-size:11px;color:var(--dsw-alias-label-tertiary,#6e7781)}",
       "@media (max-width:560px){.ogis-panel{padding:12px;border-radius:12px}.ogis-kv{grid-template-columns:1fr;gap:1px 0}}",
+      ".ogis-table td.ogis-preline{white-space:pre-line}",
       "@media (prefers-color-scheme:dark){.ogis-panel{color-scheme:light dark}}"
     ].join("\n");
 
@@ -496,6 +649,7 @@ window.__ModuleLoader__.load({
       return h("label", { className: "ogis-field" },
         h("span", { className: "ogis-label-text" }, props.label),
         props.children,
+        props.error ? h("p", { className: "ogis-error-text", role: "alert" }, props.error) : null,
         props.help ? h("p", { className: "ogis-help" }, props.help) : null
       );
     }
@@ -586,15 +740,16 @@ window.__ModuleLoader__.load({
         }
         runtimes[id] = { path: path, env: env };
       });
+      var discovery = config.discovery && typeof config.discovery === "object" ? config.discovery : {};
       return {
         scenario: catalog.scenario || "",
         groups: (catalog.groups || []).join("\n"),
         skills: (catalog.skills || []).join("\n"),
         exclude: (catalog.exclude || []).join("\n"),
-        auto: config.discovery ? config.discovery.auto !== false : true,
-        extraPaths: config.discovery && Array.isArray(config.discovery.extraPaths) ? config.discovery.extraPaths.join("\n") : "",
-        probeTimeoutMs: config.discovery && config.discovery.probeTimeoutMs !== undefined ? String(config.discovery.probeTimeoutMs) : "3000",
-        cacheTtlMs: config.discovery && config.discovery.cacheTtlMs !== undefined ? String(config.discovery.cacheTtlMs) : "300000",
+        auto: discovery.auto !== false,
+        extraPaths: Array.isArray(discovery.extraPaths) ? discovery.extraPaths.join("\n") : "",
+        probeTimeoutMs: discovery.probeTimeoutMs !== undefined && discovery.probeTimeoutMs !== null ? String(discovery.probeTimeoutMs) : "3000",
+        cacheTtlMs: discovery.cacheTtlMs !== undefined && discovery.cacheTtlMs !== null ? String(discovery.cacheTtlMs) : "300000",
         prefer: (config.prefer || []).join("\n"),
         remember: config.remember ? config.remember.enabled !== false : true,
         runtimes: runtimes,
@@ -603,53 +758,182 @@ window.__ModuleLoader__.load({
       };
     }
 
-    function buildPatch(draft) {
-      if (!draft) return {};
-      var patch = {};
-      patch.scenario = draft.scenario ? draft.scenario : null;
-      var groups = parseLines(draft.groups);
-      patch.groups = groups.length > 0 ? groups : null;
-      var skills = parseLines(draft.skills);
-      patch.skills = skills.length > 0 ? skills : null;
-      var exclude = parseLines(draft.exclude);
-      patch.exclude = exclude.length > 0 ? exclude : null;
-      var extraPaths = parseLines(draft.extraPaths);
-      var probeTimeoutMs = parseInt(draft.probeTimeoutMs, 10);
-      var cacheTtlMs = parseInt(draft.cacheTtlMs, 10);
-      patch.discovery = {
-        auto: draft.auto !== false,
-        extraPaths: extraPaths,
-        probeTimeoutMs: isNaN(probeTimeoutMs) ? 3000 : probeTimeoutMs,
-        cacheTtlMs: isNaN(cacheTtlMs) ? 300000 : cacheTtlMs
+    /** Deep-clone a draft (plain JSON data only). */
+    function cloneDraft(draft) {
+      return draft ? JSON.parse(JSON.stringify(draft)) : draft;
+    }
+
+    /** Deterministic JSON serialization used to detect real draft edits. */
+    function stableStringify(value) {
+      if (value === null || typeof value !== "object") return JSON.stringify(value);
+      if (Array.isArray(value)) return "[" + value.map(stableStringify).join(",") + "]";
+      var keys = Object.keys(value).sort();
+      return "{" + keys.map(function (key) { return JSON.stringify(key) + ":" + stableStringify(value[key]); }).join(",") + "}";
+    }
+
+    function buildError(code, message) {
+      var error = new Error(message);
+      error.code = code;
+      return error;
+    }
+
+    /** Parse one strict non-negative integer string within [min, max]; null when invalid. */
+    function parseDiscoveryInt(value, min, max) {
+      var text = String(value === undefined || value === null ? "" : value).trim();
+      if (!/^\d+$/u.test(text)) return null;
+      var number = Number(text);
+      if (!Number.isSafeInteger(number) || number < min || number > max) return null;
+      return number;
+    }
+
+    /** Validate the discovery integer fields; returns localized messages (null when valid). */
+    function validateDraft(draft, lang) {
+      var issues = { probeTimeoutMs: null, cacheTtlMs: null };
+      if (!draft) return issues;
+      if (parseDiscoveryInt(draft.probeTimeoutMs, 1, 60000) === null) issues.probeTimeoutMs = translate(lang, "probeTimeoutInvalid");
+      if (parseDiscoveryInt(draft.cacheTtlMs, 0, 86400000) === null) issues.cacheTtlMs = translate(lang, "cacheTtlInvalid");
+      return issues;
+    }
+
+    function listsEqual(left, right) {
+      if (left.length !== right.length) return false;
+      for (var i = 0; i < left.length; i += 1) if (left[i] !== right[i]) return false;
+      return true;
+    }
+
+    function mapsEqual(left, right) {
+      var leftKeys = Object.keys(left || {}).sort();
+      var rightKeys = Object.keys(right || {}).sort();
+      if (leftKeys.length !== rightKeys.length) return false;
+      for (var i = 0; i < leftKeys.length; i += 1) {
+        if (leftKeys[i] !== rightKeys[i]) return false;
+        if (left[leftKeys[i]] !== right[rightKeys[i]]) return false;
+      }
+      return true;
+    }
+
+    function normalizeRuntimeDraftEntry(entry) {
+      if (typeof entry === "string") return { path: entry.trim(), env: {} };
+      if (!entry || typeof entry !== "object") return { path: "", env: {} };
+      return { path: String(entry.path || "").trim(), env: parseMap(entry.env) };
+    }
+
+    function normalizeToolDraftEntry(entry) {
+      if (typeof entry === "string") return { root: entry.trim(), binaries: {}, env: {} };
+      if (!entry || typeof entry !== "object") return { root: "", binaries: {}, env: {} };
+      return { root: String(entry.root || "").trim(), binaries: parseMap(entry.binaries), env: parseMap(entry.env) };
+    }
+
+    /** Baseline used when buildPatch() is called without an explicit initial draft. */
+    function emptyDraft() {
+      return {
+        scenario: "", groups: "", skills: "", exclude: "", auto: true, extraPaths: "",
+        probeTimeoutMs: "3000", cacheTtlMs: "300000", prefer: "", remember: true,
+        runtimes: {}, tools: {}, addTool: ""
       };
+    }
+
+    /**
+     * Build a minimal patch containing only fields that changed relative to the
+     * initial draft. tools/runtimes carry only changed/deleted keys: a partial
+     * object sends only changed fields (or null to clear one) and null removes
+     * the whole entry. discovery is sent per changed subfield.
+     */
+    function buildPatch(draft, baseline) {
+      if (!draft) return {};
+      var base = baseline || emptyDraft();
+      var patch = {};
+      var scenario = typeof draft.scenario === "string" ? draft.scenario : "";
+      var baseScenario = typeof base.scenario === "string" ? base.scenario : "";
+      if (scenario !== baseScenario) patch.scenario = scenario || null;
+      var groups = parseLines(draft.groups);
+      if (!listsEqual(groups, parseLines(base.groups))) patch.groups = groups.length > 0 ? groups : null;
+      var skills = parseLines(draft.skills);
+      if (!listsEqual(skills, parseLines(base.skills))) patch.skills = skills.length > 0 ? skills : null;
+      var exclude = parseLines(draft.exclude);
+      if (!listsEqual(exclude, parseLines(base.exclude))) patch.exclude = exclude.length > 0 ? exclude : null;
       var prefer = parseLines(draft.prefer);
-      patch.prefer = prefer;
-      patch.remember = { enabled: draft.remember !== false };
-      var runtimes = {};
-      var hasRuntimes = false;
-      Object.keys(draft.runtimes || {}).forEach(function (id) {
-        var entry = draft.runtimes[id] || {};
-        var path = String(entry.path || "").trim();
-        var env = parseMap(entry.env);
-        if (path && Object.keys(env).length > 0) { runtimes[id] = { path: path, env: env }; hasRuntimes = true; }
-        else if (path) { runtimes[id] = path; hasRuntimes = true; }
-        else if (Object.keys(env).length > 0) { runtimes[id] = { env: env }; hasRuntimes = true; }
+      if (!listsEqual(prefer, parseLines(base.prefer))) patch.prefer = prefer.length > 0 ? prefer : null;
+      var discovery = {};
+      var hasDiscovery = false;
+      var auto = draft.auto !== false;
+      if (auto !== (base.auto !== false)) {
+        discovery.auto = auto;
+        hasDiscovery = true;
+      }
+      var extraPaths = parseLines(draft.extraPaths);
+      if (!listsEqual(extraPaths, parseLines(base.extraPaths))) {
+        discovery.extraPaths = extraPaths;
+        hasDiscovery = true;
+      }
+      var probeTimeoutMs = parseDiscoveryInt(draft.probeTimeoutMs, 1, 60000);
+      if (probeTimeoutMs === null) throw buildError("INVALID_DISCOVERY", "probeTimeoutMs must be an integer between 1 and 60000");
+      var baseProbeTimeoutMs = parseDiscoveryInt(base.probeTimeoutMs, 1, 60000);
+      if (probeTimeoutMs !== baseProbeTimeoutMs) {
+        discovery.probeTimeoutMs = probeTimeoutMs;
+        hasDiscovery = true;
+      }
+      var cacheTtlMs = parseDiscoveryInt(draft.cacheTtlMs, 0, 86400000);
+      if (cacheTtlMs === null) throw buildError("INVALID_DISCOVERY", "cacheTtlMs must be an integer between 0 and 86400000");
+      var baseCacheTtlMs = parseDiscoveryInt(base.cacheTtlMs, 0, 86400000);
+      if (cacheTtlMs !== baseCacheTtlMs) {
+        discovery.cacheTtlMs = cacheTtlMs;
+        hasDiscovery = true;
+      }
+      if (hasDiscovery) patch.discovery = discovery;
+      var remember = draft.remember !== false;
+      if (remember !== (base.remember !== false)) patch.remember = { enabled: remember };
+      var runtimeIds = {};
+      Object.keys(base.runtimes || {}).forEach(function (id) { runtimeIds[id] = true; });
+      Object.keys(draft.runtimes || {}).forEach(function (id) { runtimeIds[id] = true; });
+      var runtimesPatch = {};
+      var hasRuntimesPatch = false;
+      Object.keys(runtimeIds).forEach(function (id) {
+        var previous = normalizeRuntimeDraftEntry((base.runtimes || {})[id]);
+        var next = normalizeRuntimeDraftEntry((draft.runtimes || {})[id]);
+        var pathChanged = next.path !== previous.path;
+        var envChanged = !mapsEqual(next.env, previous.env);
+        if (!pathChanged && !envChanged) return;
+        var envKeys = Object.keys(next.env);
+        if (!next.path && envKeys.length === 0) {
+          runtimesPatch[id] = null;
+          hasRuntimesPatch = true;
+          return;
+        }
+        var entryPatch = {};
+        if (pathChanged) entryPatch.path = next.path || null;
+        if (envChanged) entryPatch.env = envKeys.length > 0 ? next.env : null;
+        runtimesPatch[id] = entryPatch;
+        hasRuntimesPatch = true;
       });
-      patch.runtimes = hasRuntimes ? runtimes : null;
-      var tools = {};
-      var hasTools = false;
-      Object.keys(draft.tools || {}).forEach(function (library) {
-        var entry = draft.tools[library] || {};
-        var out = {};
-        var root = String(entry.root || "").trim();
-        if (root) out.root = root;
-        var binaries = parseMap(entry.binaries);
-        if (Object.keys(binaries).length > 0) out.binaries = binaries;
-        var env = parseMap(entry.env);
-        if (Object.keys(env).length > 0) out.env = env;
-        if (Object.keys(out).length > 0) { tools[library] = out; hasTools = true; }
+      if (hasRuntimesPatch) patch.runtimes = runtimesPatch;
+      var toolIds = {};
+      Object.keys(base.tools || {}).forEach(function (id) { toolIds[id] = true; });
+      Object.keys(draft.tools || {}).forEach(function (id) { toolIds[id] = true; });
+      var toolsPatch = {};
+      var hasToolsPatch = false;
+      Object.keys(toolIds).forEach(function (id) {
+        var previous = normalizeToolDraftEntry((base.tools || {})[id]);
+        var next = normalizeToolDraftEntry((draft.tools || {})[id]);
+        var rootChanged = next.root !== previous.root;
+        var binariesChanged = !mapsEqual(next.binaries, previous.binaries);
+        var envChanged = !mapsEqual(next.env, previous.env);
+        if (!rootChanged && !binariesChanged && !envChanged) return;
+        var binariesKeys = Object.keys(next.binaries);
+        var envKeys = Object.keys(next.env);
+        if (!next.root && binariesKeys.length === 0 && envKeys.length === 0) {
+          toolsPatch[id] = null;
+          hasToolsPatch = true;
+          return;
+        }
+        var entryPatch = {};
+        if (rootChanged) entryPatch.root = next.root || null;
+        if (binariesChanged) entryPatch.binaries = binariesKeys.length > 0 ? next.binaries : null;
+        if (envChanged) entryPatch.env = envKeys.length > 0 ? next.env : null;
+        toolsPatch[id] = entryPatch;
+        hasToolsPatch = true;
       });
-      patch.tools = hasTools ? tools : null;
+      if (hasToolsPatch) patch.tools = toolsPatch;
       return patch;
     }
 
@@ -670,40 +954,113 @@ window.__ModuleLoader__.load({
       var noticeTuple = useState(null);
       var notice = noticeTuple[0];
       var setNotice = noticeTuple[1];
-      var busyTuple = useState(false);
-      var busy = busyTuple[0];
-      var setBusy = busyTuple[1];
+      var actionTuple = useState(null);
+      var action = actionTuple[0];
+      var setAction = actionTuple[1];
       var draftTuple = useState(null);
       var draft = draftTuple[0];
-      var setDraft = draftTuple[1];
+      var setDraftState = draftTuple[1];
       var mountedRef = React.useRef(true);
       var timerRef = React.useRef(null);
+      var lockRef = React.useRef(null);
+      var draftRef = React.useRef(null);
+      var baselineRef = React.useRef(null);
+      var seqRef = React.useRef(0);
+      var controllersRef = React.useRef([]);
 
       useEffect(function () {
         mountedRef.current = true;
         return function () {
           mountedRef.current = false;
           if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null; }
+          var controllers = controllersRef.current;
+          controllersRef.current = [];
+          for (var i = 0; i < controllers.length; i += 1) {
+            try { controllers[i].abort(); } catch (_) {}
+          }
         };
       }, []);
 
+      function setDraftValue(next) {
+        draftRef.current = next;
+        setDraftState(next);
+      }
+
+      function applyDraft(updater) {
+        var previous = draftRef.current;
+        if (!previous) return;
+        var next = updater(previous);
+        if (!next || next === previous) return;
+        setDraftValue(next);
+      }
+
+      function nextSeq() {
+        seqRef.current += 1;
+        return seqRef.current;
+      }
+
+      function clearAutoRefresh() {
+        if (timerRef.current !== null) { clearTimeout(timerRef.current); timerRef.current = null; }
+      }
+
+      function beginAction(kind) {
+        if (lockRef.current !== null) return false;
+        lockRef.current = kind;
+        setAction(kind);
+        return true;
+      }
+
+      function endAction(kind) {
+        if (lockRef.current !== kind) return;
+        lockRef.current = null;
+        if (mountedRef.current) setAction(null);
+      }
+
+      function trackController() {
+        var controller = typeof AbortController === "function" ? new AbortController() : null;
+        if (controller) controllersRef.current.push(controller);
+        return controller;
+      }
+
+      function releaseController(controller) {
+        if (!controller) return;
+        var index = controllersRef.current.indexOf(controller);
+        if (index !== -1) controllersRef.current.splice(index, 1);
+      }
+
+      function requestWith(controller, path, options) {
+        var opts = options || {};
+        if (controller) opts.signal = controller.signal;
+        return request(path, opts);
+      }
+
+      function applyLoadedState(data, keepDraft) {
+        var freshDraft = makeDraft(data);
+        baselineRef.current = freshDraft ? cloneDraft(freshDraft) : null;
+        if (!keepDraft || draftRef.current === null) setDraftValue(freshDraft);
+        setState({ loading: false, data: data, error: null });
+      }
+
       function load() {
+        clearAutoRefresh();
+        var seq = nextSeq();
         setState(function (prev) { return { loading: true, data: prev.data, error: null }; });
-        return request("/state", { method: "GET" }).then(function (data) {
-          if (!mountedRef.current) return;
-          setState({ loading: false, data: data, error: null });
-          setDraft(makeDraft(data));
+        var controller = trackController();
+        return requestWith(controller, "/state", { method: "GET" }).then(function (data) {
+          releaseController(controller);
+          if (!mountedRef.current || seq !== seqRef.current) return;
+          applyLoadedState(data, false);
         }).catch(function (error) {
-          if (!mountedRef.current) return;
-          setState(function (prev) { return { loading: false, data: prev.data, error: error && error.message ? error.message : String(error) }; });
+          releaseController(controller);
+          if (!mountedRef.current || seq !== seqRef.current) return;
+          setState(function (prev) { return { loading: false, data: prev.data, error: errorMessage(lang, error) }; });
         });
       }
 
       useEffect(function () { load(); }, []);
 
       function updateDraft(patch) {
-        setDraft(function (prev) {
-          if (!prev) return prev;
+        applyDraft(function (prev) {
           var next = {};
           for (var key in prev) if (Object.prototype.hasOwnProperty.call(prev, key)) next[key] = prev[key];
           for (var changed in patch) if (Object.prototype.hasOwnProperty.call(patch, changed)) next[changed] = patch[changed];
@@ -712,8 +1069,7 @@ window.__ModuleLoader__.load({
       }
 
       function updateRuntime(id, patch) {
-        setDraft(function (prev) {
-          if (!prev) return prev;
+        applyDraft(function (prev) {
           var runtimes = {};
           for (var key in prev.runtimes) if (Object.prototype.hasOwnProperty.call(prev.runtimes, key)) runtimes[key] = prev.runtimes[key];
           runtimes[id] = Object.assign({ path: "", env: "" }, runtimes[id] || {}, patch);
@@ -726,8 +1082,7 @@ window.__ModuleLoader__.load({
       }
 
       function updateTool(library, patch) {
-        setDraft(function (prev) {
-          if (!prev) return prev;
+        applyDraft(function (prev) {
           var tools = {};
           for (var key in prev.tools) if (Object.prototype.hasOwnProperty.call(prev.tools, key)) tools[key] = prev.tools[key];
           tools[library] = Object.assign({}, tools[library] || {}, patch);
@@ -736,8 +1091,7 @@ window.__ModuleLoader__.load({
       }
 
       function removeTool(library) {
-        setDraft(function (prev) {
-          if (!prev) return prev;
+        applyDraft(function (prev) {
           var tools = {};
           for (var key in prev.tools) if (Object.prototype.hasOwnProperty.call(prev.tools, key) && key !== library) tools[key] = prev.tools[key];
           return Object.assign({}, prev, { tools: tools });
@@ -745,78 +1099,134 @@ window.__ModuleLoader__.load({
       }
 
       function addTool() {
-        if (!draft) return;
-        var library = String(draft.addTool || "").trim();
-        if (!library) return;
-        setDraft(function (prev) {
-          if (!prev || prev.tools[library]) return prev;
-          var tools = Object.assign({}, prev.tools);
-          tools[library] = { root: "", binaries: "", env: "" };
-          return Object.assign({}, prev, { tools: tools, addTool: "" });
-        });
+        var current = draftRef.current;
+        if (!current) return;
+        var library = String(current.addTool || "").trim();
+        if (!library || (current.tools && current.tools[library])) return;
+        var tools = Object.assign({}, current.tools);
+        tools[library] = { root: "", binaries: "", env: "" };
+        setDraftValue(Object.assign({}, current, { tools: tools, addTool: "" }));
       }
 
       function save() {
-        if (busy || !draft) return;
-        var patch = buildPatch(draft);
-        setBusy(true);
+        if (!draftRef.current) return;
+        if (!beginAction("saving")) return;
+        clearAutoRefresh();
+        var sentDraft = cloneDraft(draftRef.current);
+        var sentSignature = stableStringify(sentDraft);
+        var issues = validateDraft(sentDraft, lang);
+        var issueText = [issues.probeTimeoutMs, issues.cacheTtlMs].filter(function (entry) { return Boolean(entry); }).join(" ");
+        if (issueText.length > 0) {
+          endAction("saving");
+          setNotice({ tone: "error", text: t("invalidConfig") + " " + issueText });
+          return;
+        }
+        var patch;
+        try {
+          patch = buildPatch(sentDraft, baselineRef.current);
+        } catch (error) {
+          endAction("saving");
+          setNotice({ tone: "error", text: t("invalidConfig") + " " + (error && error.message ? error.message : String(error)) });
+          return;
+        }
+        if (Object.keys(patch).length === 0) {
+          endAction("saving");
+          setNotice({ tone: "info", text: t("noChanges") });
+          return;
+        }
+        var seq = nextSeq();
         setNotice(null);
-        request("/config", { method: "POST", body: { patch: patch } }).then(function () {
-          if (!mountedRef.current) return;
+        var controller = trackController();
+        requestWith(controller, "/config", { method: "POST", body: { patch: patch } }).then(function () {
+          releaseController(controller);
+          if (!mountedRef.current || seq !== seqRef.current) return;
+          baselineRef.current = sentDraft;
           setNotice({ tone: "success", text: t("saved") + " " + t("stale") });
+          clearAutoRefresh();
           timerRef.current = setTimeout(function () {
+            timerRef.current = null;
             if (!mountedRef.current) return;
-            request("/state", { method: "GET" }).then(function (data) {
-              if (!mountedRef.current) return;
+            var refreshSeq = nextSeq();
+            var autoController = trackController();
+            requestWith(autoController, "/state", { method: "GET" }).then(function (data) {
+              releaseController(autoController);
+              if (!mountedRef.current || refreshSeq !== seqRef.current) return;
+              var freshDraft = makeDraft(data);
+              baselineRef.current = freshDraft ? cloneDraft(freshDraft) : null;
+              var untouched = stableStringify(draftRef.current) === sentSignature;
+              if (untouched && freshDraft) setDraftValue(freshDraft);
               setState({ loading: false, data: data, error: null });
-              setDraft(makeDraft(data));
-            }).catch(function () {});
+            }).catch(function (error) {
+              releaseController(autoController);
+              if (!mountedRef.current || refreshSeq !== seqRef.current) return;
+              setNotice({ tone: "error", text: t("autoRefreshFailed") + ": " + errorMessage(lang, error) });
+            });
           }, 2500);
         }).catch(function (error) {
-          if (!mountedRef.current) return;
-          setNotice({ tone: "error", text: t("saveFailed") + ": " + (error && error.message ? error.message : String(error)) });
+          releaseController(controller);
+          if (!mountedRef.current || seq !== seqRef.current) return;
+          setNotice({ tone: "error", text: t("saveFailed") + ": " + errorMessage(lang, error) });
         }).then(function () {
-          if (mountedRef.current) setBusy(false);
+          endAction("saving");
         });
       }
 
       function refreshTools() {
-        if (busy) return;
-        setBusy(true);
+        if (!beginAction("refreshing")) return;
+        clearAutoRefresh();
+        var seq = nextSeq();
         setNotice(null);
-        request("/refresh", { method: "POST", body: {} }).then(function (data) {
-          if (!mountedRef.current) return;
-          setState({ loading: false, data: data, error: null });
-          setDraft(makeDraft(data));
+        var controller = trackController();
+        requestWith(controller, "/refresh", { method: "POST", body: {} }).then(function (data) {
+          releaseController(controller);
+          if (!mountedRef.current || seq !== seqRef.current) return;
+          applyLoadedState(data, false);
           setNotice({ tone: "success", text: t("refreshDone") });
         }).catch(function (error) {
-          if (!mountedRef.current) return;
-          setNotice({ tone: "error", text: (error && error.message ? error.message : String(error)) });
+          releaseController(controller);
+          if (!mountedRef.current || seq !== seqRef.current) return;
+          setNotice({ tone: "error", text: t("refreshFailed") + ": " + errorMessage(lang, error) });
         }).then(function () {
-          if (mountedRef.current) setBusy(false);
+          endAction("refreshing");
         });
       }
 
       function prefsAction(body, successText) {
-        if (busy) return;
-        setBusy(true);
+        if (!beginAction("prefs")) return;
+        clearAutoRefresh();
+        var seq = nextSeq();
         setNotice(null);
-        request("/preferences", { method: "POST", body: body }).then(function (result) {
-          if (!mountedRef.current) return;
+        var controller = trackController();
+        requestWith(controller, "/preferences", { method: "POST", body: body }).then(function (result) {
+          releaseController(controller);
+          if (!mountedRef.current || seq !== seqRef.current) return;
           if (result && result.state) {
+            var freshDraft = makeDraft(result.state);
+            baselineRef.current = freshDraft ? cloneDraft(freshDraft) : null;
+            setDraftValue(freshDraft);
             setState({ loading: false, data: result.state, error: null });
-            setDraft(makeDraft(result.state));
           }
-          setNotice({ tone: result && result.warning ? "warn" : "success", text: successText + (result && result.warning ? " " + result.warning : "") });
+          var warning = result && result.warning ? String(result.warning) : "";
+          setNotice({ tone: warning ? "warn" : "success", text: successText + (warning ? " " + warning : "") });
         }).catch(function (error) {
-          if (!mountedRef.current) return;
-          setNotice({ tone: "error", text: t("prefsFailed") + ": " + (error && error.message ? error.message : String(error)) });
+          releaseController(controller);
+          if (!mountedRef.current || seq !== seqRef.current) return;
+          setNotice({ tone: "error", text: t("prefsFailed") + ": " + errorMessage(lang, error) });
         }).then(function () {
-          if (mountedRef.current) setBusy(false);
+          endAction("prefs");
         });
       }
 
       var data = state.data;
+      var validation = draft ? validateDraft(draft, lang) : { probeTimeoutMs: null, cacheTtlMs: null };
+      var hasInvalid = Boolean(validation.probeTimeoutMs || validation.cacheTtlMs);
+      var editable = Boolean(data && data.editable && data.editable.config);
+      var saving = action === "saving";
+      var refreshing = action === "refreshing";
+      var prefsBusy = action === "prefs";
+      var anyBusy = action !== null;
+      var saveDisabled = anyBusy || !editable || hasInvalid;
+
       var header = h("div", { className: "ogis-header" },
         h("div", { className: "ogis-header-main" },
           h("h3", { className: "ogis-title" }, t("title")),
@@ -824,8 +1234,8 @@ window.__ModuleLoader__.load({
           data ? h("span", { className: "ogis-meta" }, PACKAGE_NAME + " · v" + String(data.plugin ? data.plugin.version : "?") + " · " + BASE) : null
         ),
         h("div", { className: "ogis-header-actions" },
-          h("button", { type: "button", className: "ogis-btn", disabled: busy, onClick: refreshTools }, busy ? t("refreshing") : t("refresh")),
-          data && draft ? h("button", { type: "button", className: "ogis-btn ogis-btn-primary", disabled: busy || !(data.editable && data.editable.config), onClick: save, title: data.editable && data.editable.config ? undefined : t("noEditor") }, busy ? t("saving") : t("save")) : null
+          h("button", { type: "button", className: "ogis-btn", disabled: anyBusy, "aria-busy": refreshing ? "true" : "false", onClick: refreshTools }, refreshing ? t("refreshing") : t("refresh")),
+          data && draft ? h("button", { type: "button", className: "ogis-btn ogis-btn-primary", disabled: saveDisabled, "aria-busy": saving ? "true" : "false", onClick: save, title: editable ? undefined : t("noEditor") }, saving ? t("saving") : t("save")) : null
         )
       );
 
@@ -848,7 +1258,6 @@ window.__ModuleLoader__.load({
         );
       }
 
-      var editable = data.editable && data.editable.config;
       var runtimeList = Array.isArray(data.runtimes) ? data.runtimes : [];
       var runtimeById = {};
       runtimeList.forEach(function (entry) { runtimeById[entry.id] = entry; });
@@ -873,10 +1282,12 @@ window.__ModuleLoader__.load({
       var tabStrip = h("div", { className: "ogis-tabs", role: "tablist" }, tabs.map(function (entry) {
         return h("button", {
           key: entry.id,
+          id: "ogis-tab-" + entry.id,
           type: "button",
           role: "tab",
           className: "ogis-tab",
           "aria-selected": tab === entry.id ? "true" : "false",
+          "aria-controls": "ogis-panel-tab-" + entry.id,
           onClick: function () { setTab(entry.id); }
         }, entry.label);
       }));
@@ -896,6 +1307,39 @@ window.__ModuleLoader__.load({
         state.error && data ? h("div", { className: "ogis-notice ogis-notice-error", role: "alert" }, t("loadFailed") + ": " + state.error) : null
       );
 
+      function prefsEntryLines(entry, kind) {
+        var lines = [];
+        if (kind === "runtime") {
+          if (entry.path) lines.push(t("runtimePathLabel") + ": " + entry.path);
+          if (entry.env) Object.keys(entry.env).forEach(function (name) { lines.push(name + "=" + entry.env[name]); });
+        } else {
+          if (entry.root) lines.push(t("rootLabel") + ": " + entry.root);
+          if (entry.binaries) Object.keys(entry.binaries).forEach(function (binary) { lines.push(binary + "=" + entry.binaries[binary]); });
+          if (entry.env) Object.keys(entry.env).forEach(function (name) { lines.push(name + "=" + entry.env[name]); });
+        }
+        return lines;
+      }
+
+      function prefsRow(entry, key, id, kind, canRemove) {
+        var lines = prefsEntryLines(entry || {}, kind);
+        var removeBody = { action: "remove" };
+        if (kind === "runtime") removeBody.runtime = id;
+        else removeBody.library = id;
+        return h("div", { key: key, className: "ogis-tool-row" },
+          h("div", { className: "ogis-tool-head" },
+            h("strong", { className: "ogis-label-text" }, id),
+            canRemove ? h("button", {
+              type: "button",
+              className: "ogis-btn ogis-btn-sm ogis-btn-danger",
+              disabled: anyBusy,
+              "aria-busy": prefsBusy ? "true" : "false",
+              onClick: function () { prefsAction(removeBody, t("prefsRemoved") + id); }
+            }, t("prefsRemove")) : null
+          ),
+          h("div", { className: "ogis-stack", style: { gap: 2 } }, lines.map(function (line, index) { return h("span", { key: index, className: "ogis-code" }, line); }))
+        );
+      }
+
       var body = null;
       if (tab === "runtimes") {
         body = h("div", { className: "ogis-stack" },
@@ -907,6 +1351,7 @@ window.__ModuleLoader__.load({
               var isNode = id === "node";
               var tone = status.found ? "success" : "";
               var actual = status.executable || status.path || status.root || t("none");
+              var configuredDraft = Boolean(String(entry.path || "").trim() || String(entry.env || "").trim());
               var checked = status.checked && status.checked.length > 0 ? h("details", null,
                 h("summary", { className: "ogis-help" }, t("runtimeCheckedLabel") + " (" + status.checked.length + ")"),
                 h("ul", { className: "ogis-list" }, status.checked.map(function (location, index) { return h("li", { key: index, className: "ogis-code" }, location); }))
@@ -920,12 +1365,15 @@ window.__ModuleLoader__.load({
                   h("div", { className: "ogis-row" },
                     h(Chip, { tone: tone }, status.found ? t("runtimeDetected") : t("runtimeNotDetected")),
                     h(Chip, {}, t("runtimeCovers") + ": " + (status.skills || (status.libraries ? status.libraries.length : 0))),
-                    entry.path ? h(Chip, { tone: "brand" }, t("runtimeConfigured")) : null,
-                    entry.path ? h("button", { type: "button", className: "ogis-btn ogis-btn-sm ogis-btn-danger", disabled: !editable, onClick: function () { clearRuntime(id); } }, t("runtimeClear")) : null
+                    configuredDraft ? h(Chip, { tone: "brand" }, t("runtimeConfigured")) : null,
+                    configuredDraft ? h("button", { type: "button", className: "ogis-btn ogis-btn-sm ogis-btn-danger", disabled: !editable || anyBusy, onClick: function () { clearRuntime(id); } }, t("runtimeClear")) : null
                   )
                 ),
                 h("div", { className: "ogis-runtime-meta" },
-                  h("span", null, t("runtimeStatusLabel") + ": " + (status.found ? t("runtimeDetected") : t("runtimeNotDetected")) + "（" + sourceLabel(status.source) + "）"),
+                  h("span", null, t("runtimeStatusLabel") + ": " + format(t("runtimeStatusSource"), {
+                    status: status.found ? t("runtimeDetected") : t("runtimeNotDetected"),
+                    source: sourceLabel(status.source)
+                  })),
                   h("span", null, t("runtimeActualLabel") + ": "),
                   h("span", { className: "ogis-code" }, actual),
                   status.version ? h("span", null, t("runtimeVersionLabel") + ": " + status.version) : null
@@ -955,17 +1403,17 @@ window.__ModuleLoader__.load({
                   h("strong", { className: "ogis-label-text" }, library + (status && status.label ? " · " + status.label : "")),
                   h("div", { className: "ogis-row" },
                     status ? h(Chip, { tone: status.found ? "success" : "" }, status.found ? t("found") : t("missing")) : null,
-                    h("button", { type: "button", className: "ogis-btn ogis-btn-sm ogis-btn-danger", disabled: !editable, onClick: function () { removeTool(library); } }, t("remove"))
+                    h("button", { type: "button", className: "ogis-btn ogis-btn-sm ogis-btn-danger", disabled: !editable || anyBusy, onClick: function () { removeTool(library); } }, t("remove"))
                   )
                 ),
                 h("div", { className: "ogis-grid" },
                   h(Field, { label: t("root") },
                     h("input", { className: "ogis-input", type: "text", value: entry.root, disabled: !editable, onChange: function (event) { updateTool(library, { root: event.target.value }); } })
                   ),
-                  h(Field, { label: t("binaries"), help: "gdalinfo=C:\\OSGeo4W\\bin\\gdalinfo.exe" },
+                  h(Field, { label: t("binaries"), help: t("binariesExample") },
                     h("textarea", { className: "ogis-textarea", rows: 2, value: entry.binaries, disabled: !editable, onChange: function (event) { updateTool(library, { binaries: event.target.value }); } })
                   ),
-                  h(Field, { label: t("env"), help: "GDAL_DATA=C:\\OSGeo4W\\share\\gdal" },
+                  h(Field, { label: t("env"), help: t("envExample") },
                     h("textarea", { className: "ogis-textarea", rows: 2, value: entry.env, disabled: !editable, onChange: function (event) { updateTool(library, { env: event.target.value }); } })
                   )
                 )
@@ -984,7 +1432,7 @@ window.__ModuleLoader__.load({
                   return h("option", { key: entry.id, value: entry.id }, entry.id + " · " + entry.label);
                 })
               ),
-              h("button", { type: "button", className: "ogis-btn", disabled: !editable || !draft.addTool, onClick: addTool }, t("toolsAdd"))
+              h("button", { type: "button", className: "ogis-btn", disabled: !editable || !draft.addTool || anyBusy, onClick: addTool }, t("toolsAdd"))
             )
           )
         );
@@ -1031,11 +1479,11 @@ window.__ModuleLoader__.load({
               h(Field, { label: t("prefer"), help: t("listHint") },
                 h("textarea", { className: "ogis-textarea", rows: 4, value: draft.prefer, disabled: !editable, onChange: function (event) { updateDraft({ prefer: event.target.value }); } })
               ),
-              h(Field, { label: t("probeTimeoutMs") },
-                h("input", { className: "ogis-input", type: "number", min: 1, value: draft.probeTimeoutMs, disabled: !editable, onChange: function (event) { updateDraft({ probeTimeoutMs: event.target.value }); } })
+              h(Field, { label: t("probeTimeoutMs"), error: validation.probeTimeoutMs },
+                h("input", { className: "ogis-input", type: "number", min: 1, max: 60000, step: 1, value: draft.probeTimeoutMs, disabled: !editable, "aria-invalid": validation.probeTimeoutMs ? "true" : "false", onChange: function (event) { updateDraft({ probeTimeoutMs: event.target.value }); } })
               ),
-              h(Field, { label: t("cacheTtlMs") },
-                h("input", { className: "ogis-input", type: "number", min: 0, value: draft.cacheTtlMs, disabled: !editable, onChange: function (event) { updateDraft({ cacheTtlMs: event.target.value }); } })
+              h(Field, { label: t("cacheTtlMs"), error: validation.cacheTtlMs },
+                h("input", { className: "ogis-input", type: "number", min: 0, max: 86400000, step: 1, value: draft.cacheTtlMs, disabled: !editable, "aria-invalid": validation.cacheTtlMs ? "true" : "false", onChange: function (event) { updateDraft({ cacheTtlMs: event.target.value }); } })
               )
             ),
             h(CheckRow, { label: t("remember"), checked: draft.remember, disabled: !editable, onChange: function (value) { updateDraft({ remember: value }); } })
@@ -1085,11 +1533,11 @@ window.__ModuleLoader__.load({
                 h("table", { className: "ogis-table" },
                   h("thead", null,
                     h("tr", null,
-                      h("th", null, t("categoryLibraryRow")),
-                      h("th", null, t("source")),
-                      h("th", null, t("rootLabel")),
-                      h("th", null, t("binLabel")),
-                      h("th", null, t("errorLabel"))
+                      h("th", { scope: "col" }, t("categoryLibraryRow")),
+                      h("th", { scope: "col" }, t("source")),
+                      h("th", { scope: "col" }, t("rootLabel")),
+                      h("th", { scope: "col" }, t("binLabel")),
+                      h("th", { scope: "col" }, t("errorLabel"))
                     )
                   ),
                   h("tbody", null, librariesInCategory.map(function (tool) {
@@ -1113,7 +1561,7 @@ window.__ModuleLoader__.load({
                       ),
                       h("td", null, sourceLabel(tool.source)),
                       h("td", { className: "ogis-code" }, tool.root || t("none")),
-                      h("td", { className: "ogis-code" }, binaries.length > 0 ? binaries.join("\n") : (extra.length > 0 ? extra.join("\n") : t("none"))),
+                      h("td", { className: "ogis-code ogis-preline" }, binaries.length > 0 ? binaries.join("\n") : (extra.length > 0 ? extra.join("\n") : t("none"))),
                       h("td", null, tool.error || "")
                     );
                   }))
@@ -1126,8 +1574,9 @@ window.__ModuleLoader__.load({
         var servicesData = data.services || { docker: null, services: [] };
         var dockerInfo = servicesData.docker;
         var serviceRows = Array.isArray(servicesData.services) ? servicesData.services : [];
+        var servicesWithImages = serviceRows.filter(function (row) { return (row.images || []).length > 0; }).length;
         body = h("div", { className: "ogis-stack" },
-          h(Section, { title: t("servicesTitle"), desc: t("servicesDesc") },
+          h(Section, { title: t("servicesTitle"), desc: t("servicesDesc") + " " + format(t("servicesSummary"), { count: serviceRows.length, withImages: servicesWithImages }) },
             h("div", { className: "ogis-tool-row" },
               h("div", { className: "ogis-tool-head" },
                 h("strong", { className: "ogis-label-text" }, t("dockerTitle")),
@@ -1141,7 +1590,7 @@ window.__ModuleLoader__.load({
             )
           ),
           h(Section, { title: t("imagesTitle"), desc: t("servicesHint") },
-            serviceRows.length === 0 ? h("p", { className: "ogis-desc" }, t("prefsNone")) : null,
+            serviceRows.length === 0 ? h("p", { className: "ogis-desc" }, t("servicesNone")) : null,
             serviceRows.map(function (row) {
               var images = row.images || [];
               return h("div", { key: row.skill, className: "ogis-tool-row" },
@@ -1169,68 +1618,63 @@ window.__ModuleLoader__.load({
         var prefsToolKeys = Object.keys(prefs.tools || {});
         var prefsRuntimeKeys = Object.keys(prefs.runtimes || {});
         var prefsCount = prefsToolKeys.length + prefsRuntimeKeys.length;
-        body = h(Section, {
-          title: t("prefsTitle"),
-          desc: t("prefsDesc"),
-          actions: prefsCount > 0 && data.editable && data.editable.preferences ? h("button", {
-            type: "button",
-            className: "ogis-btn ogis-btn-sm ogis-btn-danger",
-            disabled: busy,
-            onClick: function () {
-              if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(t("confirmClear"))) return;
-              prefsAction({ action: "clear" }, t("prefsCleared"));
-            }
-          }, t("prefsClear")) : null
-        },
-          h("dl", { className: "ogis-kv" },
-            h("dt", null, t("prefsFile")),
-            h("dd", { className: "ogis-code" }, prefs.file || t("none")),
-            h("dt", null, t("prefsFile")),
-            h("dd", null, prefs.exists ? t("prefsExists") : t("prefsMissing")),
-            h("dt", null, t("prefsCount")),
-            h("dd", null, String(prefsCount) + "（" + t("prefsRuntimeCount") + " " + prefsRuntimeKeys.length + " / " + t("prefsToolCount") + " " + prefsToolKeys.length + "）")
+        var session = data.sessionPreferences && typeof data.sessionPreferences === "object" ? data.sessionPreferences : null;
+        var sessionToolKeys = session ? Object.keys(session.tools || {}) : [];
+        var sessionRuntimeKeys = session ? Object.keys(session.runtimes || {}) : [];
+        var sessionCount = sessionToolKeys.length + sessionRuntimeKeys.length;
+        var canEditPrefs = Boolean(data.editable && data.editable.preferences);
+        body = h("div", { className: "ogis-stack" },
+          h(Section, {
+            title: t("prefsTitle"),
+            desc: t("prefsDesc"),
+            actions: prefsCount > 0 && canEditPrefs ? h("button", {
+              type: "button",
+              className: "ogis-btn ogis-btn-sm ogis-btn-danger",
+              disabled: anyBusy,
+              "aria-busy": prefsBusy ? "true" : "false",
+              onClick: function () {
+                if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(t("confirmClear"))) return;
+                prefsAction({ action: "clear" }, t("prefsCleared"));
+              }
+            }, t("prefsClear")) : null
+          },
+            h("dl", { className: "ogis-kv" },
+              h("dt", null, t("prefsFile")),
+              h("dd", { className: "ogis-code" }, prefs.file || t("none")),
+              h("dt", null, t("prefsStatus")),
+              h("dd", null, prefs.exists ? t("prefsExists") : t("prefsMissing")),
+              h("dt", null, t("prefsCount")),
+              h("dd", null, format(t("prefsBreakdown"), { total: prefsCount, runtimes: prefsRuntimeKeys.length, tools: prefsToolKeys.length }))
+            ),
+            prefs.error ? h("div", { className: "ogis-notice ogis-notice-warn" }, prefs.error) : null,
+            prefsCount === 0 ? h("p", { className: "ogis-desc" }, t("prefsNone")) : null,
+            prefsRuntimeKeys.length > 0 ? h("h5", { className: "ogis-label-text" }, t("prefsRuntimeGroup")) : null,
+            prefsRuntimeKeys.map(function (runtime) { return prefsRow(prefs.runtimes[runtime] || {}, "rt-" + runtime, runtime, "runtime", canEditPrefs); }),
+            prefsToolKeys.length > 0 ? h("h5", { className: "ogis-label-text" }, t("prefsToolGroup")) : null,
+            prefsToolKeys.map(function (library) { return prefsRow(prefs.tools[library] || {}, library, library, "tool", canEditPrefs); })
           ),
-          prefs.error ? h("div", { className: "ogis-notice ogis-notice-warn" }, prefs.error) : null,
-          prefsCount === 0 ? h("p", { className: "ogis-desc" }, t("prefsNone")) : null,
-          prefsRuntimeKeys.length > 0 ? h("h5", { className: "ogis-label-text" }, t("prefsRuntimeGroup")) : null,
-          prefsRuntimeKeys.map(function (runtime) {
-            var entry = prefs.runtimes[runtime] || {};
-            var lines = [];
-            if (entry.path) lines.push(t("runtimePathLabel") + ": " + entry.path);
-            if (entry.env) Object.keys(entry.env).forEach(function (name) { lines.push(name + "=" + entry.env[name]); });
-            return h("div", { key: "rt-" + runtime, className: "ogis-tool-row" },
-              h("div", { className: "ogis-tool-head" },
-                h("strong", { className: "ogis-label-text" }, runtime),
-                data.editable && data.editable.preferences ? h("button", {
-                  type: "button",
-                  className: "ogis-btn ogis-btn-sm ogis-btn-danger",
-                  disabled: busy,
-                  onClick: function () { prefsAction({ action: "remove", runtime: runtime }, t("prefsRemoved") + runtime); }
-                }, t("prefsRemove")) : null
-              ),
-              h("div", { className: "ogis-stack", style: { gap: 2 } }, lines.map(function (line, index) { return h("span", { key: index, className: "ogis-code" }, line); }))
-            );
-          }),
-          prefsToolKeys.length > 0 ? h("h5", { className: "ogis-label-text" }, t("prefsToolGroup")) : null,
-          prefsToolKeys.map(function (library) {
-            var entry = prefs.tools[library] || {};
-            var lines = [];
-            if (entry.root) lines.push(t("rootLabel") + ": " + entry.root);
-            if (entry.binaries) Object.keys(entry.binaries).forEach(function (binary) { lines.push(binary + "=" + entry.binaries[binary]); });
-            if (entry.env) Object.keys(entry.env).forEach(function (name) { lines.push(name + "=" + entry.env[name]); });
-            return h("div", { key: library, className: "ogis-tool-row" },
-              h("div", { className: "ogis-tool-head" },
-                h("strong", { className: "ogis-label-text" }, library),
-                data.editable && data.editable.preferences ? h("button", {
-                  type: "button",
-                  className: "ogis-btn ogis-btn-sm ogis-btn-danger",
-                  disabled: busy,
-                  onClick: function () { prefsAction({ action: "remove", library: library }, t("prefsRemoved") + library); }
-                }, t("prefsRemove")) : null
-              ),
-              h("div", { className: "ogis-stack", style: { gap: 2 } }, lines.map(function (line, index) { return h("span", { key: index, className: "ogis-code" }, line); }))
-            );
-          })
+          sessionCount > 0 ? h(Section, {
+            title: t("prefsSessionTitle"),
+            desc: t("prefsSessionDesc"),
+            actions: h("div", { className: "ogis-row" },
+              h(Chip, { tone: "warn" }, t("prefsSessionChip")),
+              canEditPrefs ? h("button", {
+                type: "button",
+                className: "ogis-btn ogis-btn-sm ogis-btn-danger",
+                disabled: anyBusy,
+                "aria-busy": prefsBusy ? "true" : "false",
+                onClick: function () {
+                  if (typeof window !== "undefined" && typeof window.confirm === "function" && !window.confirm(t("confirmClear"))) return;
+                  prefsAction({ action: "clear" }, t("prefsCleared"));
+                }
+              }, t("prefsClear")) : null
+            )
+          },
+            sessionRuntimeKeys.length > 0 ? h("h5", { className: "ogis-label-text" }, t("prefsRuntimeGroup")) : null,
+            sessionRuntimeKeys.map(function (runtime) { return prefsRow(session.runtimes[runtime] || {}, "session-rt-" + runtime, runtime, "runtime", canEditPrefs); }),
+            sessionToolKeys.length > 0 ? h("h5", { className: "ogis-label-text" }, t("prefsToolGroup")) : null,
+            sessionToolKeys.map(function (library) { return prefsRow(session.tools[library] || {}, "session-tool-" + library, library, "tool", canEditPrefs); })
+          ) : null
         );
       }
 
@@ -1239,17 +1683,22 @@ window.__ModuleLoader__.load({
         summaryChips,
         banner,
         tabStrip,
-        body,
+        h("div", { role: "tabpanel", id: "ogis-panel-tab-" + tab, "aria-labelledby": "ogis-tab-" + tab, className: "ogis-tabpanel" }, body),
         h("div", { className: "ogis-row" },
-          h("button", { type: "button", className: "ogis-btn ogis-btn-primary", disabled: busy || !editable || !draft, onClick: save }, busy ? t("saving") : t("save"))
+          h("button", { type: "button", className: "ogis-btn ogis-btn-primary", disabled: saveDisabled || !draft, "aria-busy": saving ? "true" : "false", onClick: save }, saving ? t("saving") : t("save"))
         )
       );
     }
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────────────────
     function runEffect(ctx, fn, label) {
-      if (ctx && typeof ctx.effect === "function") return ctx.effect(fn, label);
-      return fn();
+      try {
+        if (ctx && typeof ctx.effect === "function") return ctx.effect(fn, label);
+        return fn();
+      } catch (error) {
+        logWarn(ctx, (label || "effect") + " failed: " + (error && error.message ? error.message : String(error)));
+        return undefined;
+      }
     }
 
     function logWarn(ctx, message) {
@@ -1313,7 +1762,25 @@ window.__ModuleLoader__.load({
       apply: apply,
       // Exported for the repository's behavior tests only; the host consumes
       // inject and apply from the module face.
-      __test: { Panel: Panel, detectLang: detectLang, parseLines: parseLines, parseMap: parseMap, formatMap: formatMap, buildPatch: buildPatch, makeDraft: makeDraft, translate: translate, DEFAULT_TAB: DEFAULT_TAB }
+      __test: {
+        Panel: Panel,
+        detectLang: detectLang,
+        parseLines: parseLines,
+        parseMap: parseMap,
+        formatMap: formatMap,
+        buildPatch: buildPatch,
+        makeDraft: makeDraft,
+        cloneDraft: cloneDraft,
+        validateDraft: validateDraft,
+        errorMessage: errorMessage,
+        ERROR_KEYS: ERROR_KEYS,
+        REQUEST_TIMEOUT_MS: REQUEST_TIMEOUT_MS,
+        translate: translate,
+        request: request,
+        STRINGS: STRINGS,
+        CSS_TEXT: CSS_TEXT,
+        DEFAULT_TAB: DEFAULT_TAB
+      }
     };
   }
 });

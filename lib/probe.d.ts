@@ -9,8 +9,9 @@ export interface OpenGisDiscoveryRecord {
 	root: string | null;
 	executable: string | null;
 	binaries: Record<string, OpenGisBinaryInfo>;
-	python: { interpreter: string; module: string; version: string | null } | null;
-	node: { module: string; version: string | null } | null;
+	python: { interpreter: string; module: string; version: string | null; index?: number } | null;
+	/** Only installed packages count as found; a declared-only dependency reports installed:false. */
+	node: { module: string; version: string | null; declared?: string | null; installed?: boolean; workdir?: string | null } | null;
 	images: Record<string, { present: boolean; id: string | null }>;
 	env: Record<string, string>;
 	checked: string[];
@@ -30,6 +31,12 @@ export interface OpenGisRuntimeRecord {
 	workdir: string | null;
 	version: string | null;
 	binaries: Record<string, unknown>;
+	/** Bundled Python interpreters found under the install root (QGIS/OSGeo4W). */
+	pythons?: string[];
+	/** PyQGIS probe result for QGIS runtimes (interpreter + index of the first working candidate). */
+	pyqgis?: { interpreter: string; module: string; version: string | null; index?: number } | null;
+	/** Python binding probe result (e.g. osgeo under OSGeo4W). */
+	python?: { interpreter: string; module: string; version: string | null; index?: number } | null;
 	env: Record<string, string>;
 	libraries: string[];
 	covers: string[];

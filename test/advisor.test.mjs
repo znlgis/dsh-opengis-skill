@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DECISION_STATUS, confirmedNext, decide, directNext, parseUsageFromTask, planUsage, resolveDesignatedLibrary } from "../lib/advisor.js";
+import { DECISION_STATUS, USAGE_BINARIES, confirmedNext, decide, directNext, parseUsageFromTask, planUsage, resolveDesignatedLibrary } from "../lib/advisor.js";
 import { normalizeConfig } from "../lib/config.js";
-import { extractCapabilities } from "../lib/recipes.js";
+import { RECIPES, extractCapabilities, librariesOfBinary } from "../lib/recipes.js";
 
 const config = normalizeConfig({ tools: {}, prefer: [] });
 const snapshot = {
@@ -139,20 +139,46 @@ test("missing task or unknown/ambiguous library asks for input", () => {
 	assert.match(unknown.blockers[0], /未知的库/u);
 	const ambiguous = decide({ task: "GDAL 或 QGIS 哪个更合适", config, snapshot });
 	assert.equal(ambiguous.status, DECISION_STATUS.INPUT);
+	assert.equal(ambiguous.selected, null);
 	assert.ok(ambiguous.blockers[0].includes("多个库"));
+	assert.ok(ambiguous.blockers[0].includes("GDAL/OGR") && ambiguous.blockers[0].includes("QGIS"));
+	assert.ok(ambiguous.blockers.every((blocker) => !blocker.includes("确认卡片")));
+	assert.equal(ambiguous.next.includes("确认卡片"), false, "needs-input has no confirmation card; the next step must not promise one");
+	assert.match(ambiguous.next, /library 参数/u);
+	assert.deepEqual(ambiguous.request.mentioned, ["gdal", "qgis"]);
+	assert.deepEqual(ambiguous.alternatives.map((alt) => alt.library), ["gdal", "qgis"]);
+	assert.ok(ambiguous.alternatives.every((alt) => typeof alt.skill === "string" && typeof alt.tradeoff === "string"));
 	const noMatch = decide({ task: "今天天气不错", config, snapshot, visibleSkills: [] });
 	assert.equal(noMatch.status, DECISION_STATUS.INPUT);
 	assert.ok(noMatch.blockers[0].includes("没有匹配到可用的技能配方"));
-	// Without any other recipe, the locked library's recipe is the only option.
+	// A designated library whose skills were trimmed out by the configured
+	// catalog never falls back to an invisible skill: the plan stops at
+	// needs-input with an explicit trim blocker and visible alternatives.
 	const onlyGdal = decide({ task: "用 QGIS 做缓冲区", config: normalizeConfig({ skills: ["gdal"] }), snapshot: { tools: { gdal: snapshot.tools.gdal } }, visibleSkills: ["gdal"] });
-	assert.equal(onlyGdal.status, "needs-confirmation");
-	assert.equal(onlyGdal.selected.library, "qgis");
-	assert.equal(onlyGdal.selected.skill, "qgis-process");
-	assert.equal(onlyGdal.missing[0].library, "qgis");
-	// The designated library stays the primary even when the catalog is trimmed; its missing flow explains the gap.
+	assert.equal(onlyGdal.status, DECISION_STATUS.INPUT);
+	assert.equal(onlyGdal.selected, null);
+	assert.equal(onlyGdal.request.library, "qgis");
+	assert.ok(onlyGdal.blockers[0].includes("裁剪"));
+	assert.ok(onlyGdal.blockers[0].includes("qgis-process"));
+	assert.deepEqual(onlyGdal.alternatives.map((alt) => alt.library), ["gdal"]);
 	const croppedOut = decide({ task: "用 QGIS 做缓冲区", config: normalizeConfig({ skills: ["gdal"] }), snapshot: { tools: { gdal: snapshot.tools.gdal } }, visibleSkills: ["shapely", "geopandas"] });
-	assert.equal(croppedOut.selected.library, "qgis");
-	assert.equal(croppedOut.missing[0].library, "qgis");
+	assert.equal(croppedOut.status, DECISION_STATUS.INPUT);
+	assert.equal(croppedOut.selected, null);
+	assert.ok(croppedOut.blockers[0].includes("裁剪"));
+	assert.ok(croppedOut.alternatives.every((alt) => alt.library !== "qgis"));
+	// The explicit usage binary belongs to a trimmed skill: still no invisible
+	// skill is selected, even when another skill of the same library is visible.
+	const trimmedUsage = decide({ task: "用 GDAL 执行 ogrinfo -so in.gpkg layer", config, snapshot, visibleSkills: ["gdal-api"] });
+	assert.equal(trimmedUsage.status, DECISION_STATUS.INPUT);
+	assert.equal(trimmedUsage.selected, null);
+	assert.ok(trimmedUsage.blockers.some((blocker) => blocker.includes("裁剪") && blocker.includes("gdal")));
+	assert.ok(trimmedUsage.blockers.some((blocker) => blocker.includes("ogrinfo")));
+	assert.ok(trimmedUsage.alternatives.every((alt) => alt.library !== "gdal"));
+	// With the owning skill visible, the same request becomes a clean direct plan.
+	const visibleUsage = decide({ task: "用 GDAL 执行 ogrinfo -so in.gpkg layer", config, snapshot, visibleSkills: ["gdal"] });
+	assert.equal(visibleUsage.status, DECISION_STATUS.DIRECT);
+	assert.equal(visibleUsage.selected.skill, "gdal");
+	assert.equal(visibleUsage.selected.usage, "ogrinfo -so in.gpkg layer");
 });
 
 test("configuration precedence and user preference influence G1 scoring", () => {
@@ -267,7 +293,98 @@ test("explicit usage parsing and designated library resolution", () => {
 	const implicit = decide({ task: "用 shapely 计算缓冲区", config, snapshot });
 	assert.equal(implicit.selected.library, "shapely");
 	assert.equal(implicit.canDirect, false);
+	// Wrapping quotes (ASCII double/single and Chinese curly) are stripped instead
+	// of leaking into the usage string.
+	assert.equal(parseUsageFromTask('用 "gdalwarp -t_srs EPSG:3857 in.tif out.tif" 重投影'), "gdalwarp -t_srs EPSG:3857 in.tif out.tif");
+	assert.equal(parseUsageFromTask("用 'gdalwarp -t_srs EPSG:3857 in.tif out.tif' 重投影"), "gdalwarp -t_srs EPSG:3857 in.tif out.tif");
+	assert.equal(parseUsageFromTask("用 “gdalwarp -t_srs EPSG:3857 in.tif out.tif” 重投影"), "gdalwarp -t_srs EPSG:3857 in.tif out.tif");
+	assert.equal(parseUsageFromTask("用 gdalwarp -t_srs EPSG:3857 in.tif out.tif” 重投影"), "gdalwarp -t_srs EPSG:3857 in.tif out.tif");
+	// Legitimately quoted arguments inside the command stay intact.
+	assert.equal(parseUsageFromTask('用 gdalwarp -t_srs EPSG:3857 "in.tif" out.tif'), 'gdalwarp -t_srs EPSG:3857 "in.tif" out.tif');
+	// Natural-language questions and explanations are not explicit usage.
+	assert.equal(parseUsageFromTask("pdal translate 是什么意思？"), null);
+	assert.equal(parseUsageFromTask("解释一下 gdalwarp -t_srs EPSG:3857 in.tif out.tif"), null);
+	assert.equal(parseUsageFromTask("gdalwarp 怎么用"), null);
+	assert.equal(parseUsageFromTask("pdal translate in.las out.laz 怎么用"), null);
+	assert.equal(parseUsageFromTask("用 `gdalwarp -t_srs EPSG:3857` 怎么用？"), null);
+	// Explicit imperatives still count, including library-qualified wording.
+	assert.equal(parseUsageFromTask("用 GDAL 的 gdalwarp -t_srs EPSG:3857 in.tif out.tif"), "gdalwarp -t_srs EPSG:3857 in.tif out.tif");
+	assert.equal(parseUsageFromTask("使用 ogrinfo -so in.gpkg layer"), "ogrinfo -so in.gpkg layer");
+	assert.equal(parseUsageFromTask("改成 gdalwarp -t_srs EPSG:3857 in.tif out.tif"), "gdalwarp -t_srs EPSG:3857 in.tif out.tif");
+	// Negated usages are not explicit usage.
+	assert.equal(parseUsageFromTask("不用 gdalwarp -t_srs EPSG:3857 in.tif out.tif"), null);
+	assert.equal(parseUsageFromTask("不要运行 ogr2ogr -f GPKG out.gpkg in.shp"), null);
+	// The README backtick example stays a direct plan with a clean usage string.
+	const readme = decide({ task: "用 `gdalwarp -t_srs EPSG:3857` 重投影", config, snapshot });
+	assert.equal(readme.status, DECISION_STATUS.DIRECT);
+	assert.equal(readme.selected.library, "gdal");
+	assert.equal(readme.selected.usage, "gdalwarp -t_srs EPSG:3857");
+	const quoted = decide({ task: '用 "gdalwarp -t_srs EPSG:3857 in.tif out.tif" 重投影', config, snapshot });
+	assert.equal(quoted.status, DECISION_STATUS.DIRECT);
+	assert.equal(quoted.selected.usage, "gdalwarp -t_srs EPSG:3857 in.tif out.tif");
+	const question = decide({ task: "pdal translate 是什么意思？", config, snapshot });
+	assert.equal(question.status, DECISION_STATUS.CONFIRM);
+	assert.equal(question.request.usage, null);
+	const multi = resolveDesignatedLibrary("GDAL 或 QGIS 哪个更合适", null);
+	assert.deepEqual(multi, { library: null, source: "task", unknown: null, ambiguous: true, candidates: ["gdal", "qgis"] });
+	// Backtick quotes around a binary designate its library.
+	assert.deepEqual(resolveDesignatedLibrary("用 `gdalwarp -t_srs EPSG:3857` 重投影", null), { library: "gdal", source: "task", unknown: null, ambiguous: false, candidates: ["gdal"] });
+	assert.deepEqual(resolveDesignatedLibrary("用 `GDAL` 转换", null), { library: "gdal", source: "task", unknown: null, ambiguous: false, candidates: ["gdal"] });
+	// Quoted-only mentions fall back to all mentions instead of returning empty candidates.
+	assert.deepEqual(resolveDesignatedLibrary("“GDAL” 转换", null), { library: "gdal", source: "task", unknown: null, ambiguous: false, candidates: ["gdal"] });
+	// Negated mentions never designate; empty candidate sets are never ambiguous.
+	assert.deepEqual(resolveDesignatedLibrary("不用 QGIS", null), { library: null, source: "none", unknown: null, ambiguous: false, candidates: [] });
+	assert.deepEqual(resolveDesignatedLibrary("别用 QGIS，用 GDAL 转换", null).candidates, ["gdal"]);
+	assert.equal(resolveDesignatedLibrary("不要用 QGIS 做缓冲区", null).library, null);
+	assert.equal(resolveDesignatedLibrary(undefined, null).source, "none");
+	assert.equal(resolveDesignatedLibrary("用 0 gdal 转换", null).library, "gdal");
 	assert.deepEqual(extractCapabilities("重投影"), ["reproject"]);
+});
+
+test("USAGE_BINARIES stays in sync with recipe binary ownership", () => {
+	for (const binary of USAGE_BINARIES) {
+		const owners = librariesOfBinary(binary);
+		assert.equal(owners.length, 1, binary + " must belong to exactly one recipe library, got " + JSON.stringify(owners));
+	}
+	// Every GDAL CLI binary must be usable as an explicit usage token.
+	for (const binary of RECIPES.gdal.binaries) assert.ok(USAGE_BINARIES.includes(binary), binary + " must be listed in USAGE_BINARIES");
+	assert.ok(USAGE_BINARIES.includes("ogrinfo"));
+	assert.equal(parseUsageFromTask("用 ogrinfo -so in.gpkg layer"), "ogrinfo -so in.gpkg layer");
+});
+
+test("G1 scoring follows task capability order instead of recipe tag order", () => {
+	// "vector-convert" comes first, "topology" second. GEOS lists geometry-ops
+	// before topology, so the old matched[0] check never rewarded its topology
+	// match while GDAL primary match was rewarded; with task-order weighting the
+	// secondary capability is no longer mis-ranked.
+	const scoringSnapshot = {
+		checkedAt: "t",
+		tools: {
+			gdal: { found: true, source: "path", binaries: { gdalinfo: { path: "C:/bin/gdalinfo.exe", version: "3.13.4" } }, env: {}, checked: ["PATH"] },
+			geos: { found: true, source: "path", binaries: { "geos-config": { path: "C:/bin/geos-config.exe", version: "3.13.0" } }, env: {}, checked: ["PATH"] }
+		}
+	};
+	const decision = decide({ task: "转成 GeoPackage 拓扑异常", config, snapshot: scoringSnapshot });
+	assert.deepEqual(decision.request.capabilities, ["vector-convert", "topology"]);
+	assert.equal(decision.selected.library, "geos");
+	assert.equal(decision.selected.skill, "geos");
+	assert.ok(decision.alternatives.some((alt) => alt.library === "gdal"));
+});
+
+test("pythonUsage mode and trimmed ambiguous candidates", () => {
+	// A found Python binding uses the recipe pythonUsage in python mode.
+	const pyPlan = planUsage({ pythonModules: ["x"], binaries: [], kind: "python", usage: {}, defaultUsage: "d", pythonUsage: "python -c \"import x\"" }, [], { source: "python-import" }, null);
+	assert.equal(pyPlan.mode, "python");
+	assert.equal(pyPlan.usage, 'python -c "import x"');
+	// An ambiguous task whose candidate library is trimmed reports it as a trimmed alternative.
+	const trimmed = decide({ task: "GDAL 或 QGIS 哪个更合适", config, snapshot, visibleSkills: ["gdal"] });
+	assert.equal(trimmed.status, DECISION_STATUS.INPUT);
+	const qgis = trimmed.alternatives.find((alt) => alt.library === "qgis");
+	assert.ok(qgis !== undefined);
+	assert.equal(qgis.source, "trimmed");
+	assert.equal(qgis.found, false);
+	assert.ok(qgis.tradeoff.includes("裁剪"));
+	assert.equal(qgis.skill, "qgis-process");
 });
 
 test("a direct plan with explicit library/usage uses the usage binary's skill", () => {

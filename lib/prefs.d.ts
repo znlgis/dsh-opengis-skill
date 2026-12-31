@@ -23,6 +23,8 @@ export interface OpenGisPrefsStore {
 	readonly file: string | undefined;
 	readonly lastError: string | null;
 	read(): OpenGisPrefsDocument;
+	/** Read without creating, moving or modifying files (corrupt files are reported, not backed up). */
+	readOnly(): OpenGisPrefsDocument;
 	saveTools(tools: Record<string, OpenGisPrefsEntry>): { persisted: boolean; error: string | null; doc: OpenGisPrefsDocument };
 	saveRuntimes(runtimes: Record<string, OpenGisPrefsRuntimeEntry>): { persisted: boolean; error: string | null; doc: OpenGisPrefsDocument };
 	rememberRuntime(runtime: string, entry?: OpenGisPrefsRuntimeEntry): { persisted: boolean; error: string | null; rejected: string[]; doc?: OpenGisPrefsDocument };

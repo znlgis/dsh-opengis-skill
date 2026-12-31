@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
+### Changed — 按运行时简化配置（同语言/同套装只配一次）
+
+- **运行时优先的配置模型**（`lib/runtimes.js`、`lib/config.js`）：45 个技能按“到底需要配什么”归并为 11 个可选项（10 类运行时/套装/独立工具 + QGIS 正式版与 LTS 两条线）：`python`、`java`、`dotnet`、`docker`、`node`（工作区目录）、`osgeo4w`、`qgis`（正式版）、`qgis-ltr`（LTS）、`whitebox`、`duckdb`、`opengis-daf`。新增顶层 `runtimes` 字段，每项接受路径字符串或 `{ path/root, env }`；`tools` 保留为高级的按库覆盖（`root`/`binaries`/`env`）。优先级：`tools.<库>` > `runtimes.<运行时>` > 已记住偏好 > PATH/常见目录 > Python/Node 绑定。`gdal-api`、`pyqgis` 等技能归入其所属库（`gdal`、`qgis`），不再是独立配置项。
+- **QGIS 正式版 + LTS**：新增 `qgis-ltr` 运行时，`qgis` 库同时被 `qgis` 与 `qgis-ltr` 覆盖（`runtimesOfLibrary("qgis")` 返回两条线）；`config.hasExplicitPath`/`isConfiguredTool`/`configuredLibraries`、`advisor` 评分与缺失提示均按两条线处理。探测支持 OSGeo4W 布局（`apps/qgis-ltr/bin/qgis_process.exe`、`bin/qgis_process-qgis-ltr.bat`）、独立安装包布局（`Program Files/QGIS 3.44.15` 与 `4.x`）、macOS `/Applications/QGIS*.app` 与 Linux `/opt/qgis*`、`/usr`；对无版本特征的通用根目录用版本号区分 4.x 正式版与 3.x LTS，显式配置的路径不做重分类。
+- **运行时优先的探测**（`lib/probe.js`）：新增 `probeRuntime`/`probeRuntimes`/`summarizeRuntimes`，`discoverTools()` 返回 `{ checkedAt, runtimes, tools }`，每个库记录带 `runtime`、`executable`。一个 Java 可执行文件覆盖 4 个 Java 库技能、一个 .NET 覆盖 7 个、一个 Python 解释器覆盖 5 个 Python 包并可用于 `osgeo`/`qgis`/`duckdb` 探测、一个 OSGeo4W 根目录覆盖 GDAL/PROJ/GRASS/PDAL/GEOS/SpatiaLite/MapServer（含 `bin/grass86.bat` 版本化包装器）、一个 QGIS 根目录覆盖 `qgis_process`/`qgis_mapserv.fcgi`/PyQGIS；GRASS 包装器只在 `grass` 库上匹配，不会污染其他 OSGeo4W 工具。
+- **派生环境与包装器**：OSGeo4W 与 QGIS 运行时自动派生 `GDAL_DATA`、`PROJ_LIB`/`PROJ_DATA`、`QGIS_PREFIX_PATH`、`PYTHONPATH`、`QT_PLUGIN_PATH` 与自包含 `PATH`（`record.env` 与计划里的 `selected.env` 一致）；QGIS 选择真实 `qgis_process.exe` 而非 `.bat` 作为可执行文件（同时保留 Windows 批处理包装器作为回退，经 `cmd.exe` 以固定参数与 verbatim 引号执行，其他探测仍是无 shell 的 `spawnSync`）。Python 绑定探测优先使用已解析的 Python/QGIS/OSGeo4W 解释器，`qgis` 模块输出 `Qgis.QGIS_VERSION`。
+- **确认卡片与偏好**（`lib/prefs.js`、`lib/tool.js`、`lib/confirm.js`）：偏好文件升级为 `schemaVersion: 2`，`{ tools, runtimes }` 双段（旧的 v1 文件不再读取，损坏/不支持的文件仍备份为 `.bak`）。卡片第二问与“填写已有安装路径”均改为**按运行时记住一次**：填一次 Python/JDK/QGIS/OSGeo4W 路径，同运行时/套装全部技能下次直接可用；只保存路径（派生环境每次由路径重新计算，避免固化过期路径），`remember.enabled: false` 时只写入会话内存覆盖层。`opengis_decide` 结果新增 `rememberedRuntime` 字段；Docker 服务仍按库覆盖记忆，`runtimes.docker` 只固定 Docker CLI。
+- **提示与诊断**（`lib/advisor.js`、`lib/diagnose.js`、`scripts/diagnose.mjs`）：`selected`/`missing` 增加 `runtime`/`runtimeLabel`/`runtimeEntry`/`runtimeAlternates`；缺失/回退阻塞项指出所属运行时与可填写的 `runtimes.<id>`；`why` 说明“由已配置的运行时提供（覆盖 N 个库）”。`diagnose()` 新增 `runtimes` 摘要、`discovery.runtimesAvailable`、`config.runtimes` 与 `preferences.runtimes/runtimeCount/toolCount`；`--human` 输出可用/未发现的运行时与套装。
+- **设置面板重构**（`lib/panel.js`、`client.js`）：五个页签调整为——**运行时与工具**（默认；每个运行时一行：检测状态、来源、实际路径/版本、覆盖技能数、路径与 env 输入、清除；底部折叠“高级：按库覆盖”）、**技能目录**（原发现策略/偏好/超时/TTL 收进“高级：发现策略与偏好”折叠区）、**本机工具状态**（按类别分组：Java、.NET、Python、Node、OSGeo4W、QGIS、独立工具、容器与服务）、**服务与镜像**（Docker 与 6 个服务技能的镜像状态，只显示、不自动拉取）、**已记住的偏好**（按运行时与按库覆盖两组，可分别移除或清空）。`GET /state` 增加 `runtimes`、`categories`、`services`、`options.runtimes` 与 v2 偏好字段；`POST /config` 白名单新增 `runtimes` 并同样拒绝凭据类 env、空条目自动丢弃；`POST /preferences` 支持 `{ action: "remove", runtime }` 与别名解析；偏好存储需同时具备 `saveTools`/`saveRuntimes`。
+- **性能与正确性**：一次发现内的版本探测结果按可执行文件去重缓存（本机实测子进程调用由 33 次降至约 25 次、耗时约 3 秒）；修复 Python 解释器探测里 `join` 误传两参的缺陷；环境变量大小写不敏感合并（Windows `Path` 与 `PATH` 不重复）；`tools.docker`（配置或已记住的 `root`/`binaries`）仍可作为 Docker CLI 的高级覆盖；`opengis_decide`/`panel` 不丢弃 Node 工作区目录。
+
+### Tests & Docs
+
+- 新增 `test/runtimes.test.mjs`（运行时/别名/分类/覆盖完整性：41 个库、45 个技能、QGIS 两条线）；更新 `test/config.test.mjs`、`test/prefs.test.mjs`、`test/probe.test.mjs`、`test/diagnose.test.mjs`、`test/tool.test.mjs`、`test/panel.test.mjs`、`test/client-panel.test.mjs` 与 `scripts/mutation-test-map.json`；README、docs/DETAIL.md、locale/{zh,en}.json 与类型声明（新增 `lib/runtimes.d.ts`）同步说明 `runtimes`、QGIS 正式版/LTS、面板五个页签与偏好 v2 文件格式。
+
 ## [0.8.0] - 2026-12-31
 
 ### Added — 原生设置面板（参考 @dsh-gis/dsh-qwen-token-plan-allin 的做法，按本项目需要精简）

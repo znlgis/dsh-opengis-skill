@@ -171,6 +171,50 @@ test("configuration precedence and user preference influence G1 scoring", () => 
 	assert.ok(fallback.blockers.some((blocker) => blocker.includes("实际回退到")));
 });
 
+test("configured runtimes lift every covered library, report runtime hints and alternate QGIS lines", () => {
+	// A runtimes.python path scores every Python library (shapely here) the same as a tools override.
+	const withRuntime = normalizeConfig({ runtimes: { python: "C:/Python/python.exe" } });
+	const shapelyFound = { tools: { shapely: { found: true, source: "python-import", binaries: {}, python: { interpreter: "C:/Python/python.exe", module: "shapely", version: "2.2.0" }, env: {}, checked: ["python-import"] } } };
+	const configured = decide({ task: "计算缓冲区", library: "shapely", config: withRuntime, snapshot: shapelyFound });
+	assert.equal(configured.selected.library, "shapely");
+	assert.equal(configured.selected.runtime, "python");
+	assert.equal(configured.missing.length, 0);
+	// A configured OSGeo4W path is reported as the runtime source in why and uses the runtime label in missing blockers.
+	const osgeo = normalizeConfig({ runtimes: { osgeo4w: "C:/OSGeo4W" } });
+	const gdalFromRuntime = decide({ task: "用 GDAL 转换", config: osgeo, snapshot: { tools: { gdal: { found: true, source: "config", binaries: { ogr2ogr: { path: "C:/OSGeo4W/bin/ogr2ogr.exe", version: "3.13.4" } }, env: {}, checked: ["runtime:osgeo4w"] } } } });
+	assert.ok(gdalFromRuntime.selected.why.some((line) => line.includes("OSGeo4W") && line.includes("7 个库")));
+	assert.equal(gdalFromRuntime.selected.runtime, "osgeo4w");
+	const gdalMissing = decide({ task: "用 GDAL 转换", config: osgeo, snapshot: { tools: { gdal: { found: false, source: "missing", binaries: {}, checked: ["config", "C:/OSGeo4W"] } } } });
+	assert.ok(gdalMissing.blockers[0].includes("osgeo4w"));
+	assert.ok(gdalMissing.blockers[0].includes("runtimes.gdal") === false && gdalMissing.blockers[0].includes("runtimes.osgeo4w"), gdalMissing.blockers[0]);
+	assert.equal(gdalMissing.missing[0].runtime, "osgeo4w");
+	assert.equal(gdalMissing.missing[0].runtimeEntry, "runtimes.osgeo4w");
+	assert.equal(gdalMissing.missing[0].runtimeLabel, "OSGeo4W 安装根目录");
+	assert.deepEqual(gdalMissing.missing[0].runtimeAlternates, ["runtimes.osgeo4w"]);
+	// QGIS: either configured line covers the qgis library; the missing hint names both.
+	const ltr = normalizeConfig({ runtimes: { "qgis-ltr": "C:/QGIS-LTR" } });
+	const qgisMissing = decide({ task: "用 QGIS 做缓冲区", library: "qgis", config: ltr, snapshot: { tools: { qgis: { found: false, source: "missing", runtime: "qgis", binaries: {}, checked: ["config"] } } } });
+	assert.equal(qgisMissing.missing[0].runtime, "qgis");
+	assert.deepEqual(qgisMissing.missing[0].runtimeAlternates, ["runtimes.qgis", "runtimes.qgis-ltr"]);
+	assert.ok(qgisMissing.blockers[0].includes("runtimes.qgis 或 runtimes.qgis-ltr"), qgisMissing.blockers[0]);
+	assert.ok(qgisMissing.blockers[0].includes("静态配置") && qgisMissing.blockers[0].includes("（qgis）"));
+	// Found via the LTS line: selected.runtime reflects the probing record (qgis-ltr), why mentions the runtime label.
+	const qgisFound = { tools: { qgis: { found: true, source: "config", runtime: "qgis-ltr", binaries: { qgis_process: { path: "C:/QGIS-LTR/apps/qgis-ltr/bin/qgis_process.exe", version: "3.44.17" } }, env: {}, checked: ["runtime:qgis-ltr"] } } };
+	const qgisOk = decide({ task: "做缓冲区", config: ltr, snapshot: qgisFound });
+	assert.equal(qgisOk.selected.library, "qgis");
+	assert.equal(qgisOk.selected.runtime, "qgis-ltr");
+	assert.ok(qgisOk.selected.why.some((line) => line.includes("QGIS LTS") && line.includes("1 个库")));
+	// A runtime-only env entry does not count as a path in scoring, and an unconfigured runtime falls back to generic missing blockers.
+	const envOnly = normalizeConfig({ runtimes: { python: { env: { PYTHONPATH: "C:/x" } } } });
+	const envMissing = decide({ task: "用 shapely 计算缓冲区", config: envOnly, snapshot: { tools: {} } });
+	assert.ok(envMissing.blockers[0].includes("runtimes.python"));
+	// tools override still wins for the why line.
+	const both = normalizeConfig({ runtimes: { osgeo4w: "C:/OSGeo4W" }, tools: { gdal: { root: "C:/OSGeo4W" } } });
+	const bothWhy = decide({ task: "用 GDAL 转换", config: both, snapshot: { tools: { gdal: { found: true, source: "config", binaries: {}, env: {}, checked: ["config"] } } } }).selected.why;
+	assert.ok(bothWhy.some((line) => line.includes("静态配置")));
+	assert.ok(bothWhy.some((line) => line.includes("OSGeo4W")));
+});
+
 test("planUsage picks python/node/service/meta modes and explicit usage mode detection", () => {
 	const py = decide({ task: "计算缓冲区", config, snapshot });
 	assert.equal(py.selected.library, "shapely");

@@ -10,15 +10,19 @@ import {
 	createDiscovery,
 	discoverTools,
 	findInDirectory,
+	knownBundleRoots,
 	knownDirectories,
 	parseVersion,
 	probeDockerImage,
 	probeLibrary,
 	probePythonModule,
+	probeRuntime,
+	probeRuntimes,
 	probeVersion,
 	pythonInterpreters,
 	scanConfiguredEntry,
 	summarizeEnvironment,
+	summarizeRuntimes,
 	workspaceDependencies
 } from "../lib/probe.js";
 import { recipeBinaries } from "../lib/recipes.js";
@@ -97,7 +101,7 @@ test("knownDirectories lists platform candidates without scanning the disk", (t)
 });
 
 test("pythonInterpreters prefers the configured root and falls back to bare names", () => {
-	assert.deepEqual(pythonInterpreters({ platform: "win32", environment: {}, root: "C:/QGIS" }), ["C:/QGIS/bin/python.exe", "C:/QGIS/apps/Python312/python.exe", "C:/QGIS/apps/Python311/python.exe", "C:/QGIS/apps/Python310/python.exe", "python.exe", "python"].map((p) => win32.join(...p.split("/"))));
+	assert.deepEqual(pythonInterpreters({ platform: "win32", environment: {}, root: "C:/QGIS" }), ["C:/QGIS/bin/python.exe", "C:/QGIS/Scripts/python.exe", "C:/QGIS/apps/Python312/python.exe", "C:/QGIS/apps/Python311/python.exe", "C:/QGIS/apps/Python310/python.exe", "python.exe", "python"].map((p) => win32.join(...p.split("/"))));
 	assert.deepEqual(pythonInterpreters({ platform: "linux", environment: { OPENGIS_PYTHON: "/opt/py" }, root: "/opt/qgis" }), ["/opt/qgis/bin/python3", "/opt/qgis/bin/python", "/opt/py", "python3", "python"]);
 	assert.deepEqual(pythonInterpreters({ platform: "darwin", environment: {} }), ["python3", "python"]);
 });
@@ -421,7 +425,7 @@ test("probe helpers cover remaining fallbacks: env sanitisation, docker preferen
 	}
 	// summarizeEnvironment handles sparse records and unreadable workspace package.json.
 	const sparse = summarizeEnvironment({ tools: { empty: { found: false, source: "missing" }, py: { found: true, source: "python-import", binaries: {}, python: { interpreter: "py", version: "1.0" } } } });
-	assert.deepEqual(sparse.empty, { found: false, source: "missing", version: null, path: null, root: null, checked: [] });
+	assert.deepEqual(sparse.empty, { found: false, source: "missing", version: null, path: null, root: null, checked: [], runtime: null });
 	assert.equal(sparse.py.path, "py");
 	assert.equal(sparse.py.version, "1.0");
 	assert.deepEqual(summarizeEnvironment(null), {});
@@ -450,4 +454,380 @@ test("probe helpers cover remaining fallbacks: env sanitisation, docker preferen
 	const discovery = createDiscovery({ knownDirs: [], environment: { PATH: "" }, platform: "linux", home: "/tmp", io: emptyDirs, run: runFail });
 	assert.equal(discovery.discover().snapshot.tools.gdal.found, false);
 	assert.equal(discovery.ttlMs, 300000);
+});
+
+/** Build a fake install tree from a { relativePath: true } map for probeRuntime tests. */
+function tree(t, files) {
+	const base = scratch(t);
+	for (const relative of Object.keys(files)) {
+		if (files[relative] === "dir") mkdirSync(join(base, ...relative.split("/")), { recursive: true });
+		else touch(join(base, ...relative.split("/")));
+	}
+	return base;
+}
+
+test("probeRuntime resolves language, container and standalone runtimes from configured paths", (t) => {
+	// Java: a configured JDK root resolves bin/java(.exe) and derives JAVA_HOME.
+	const jdk = tree(t, { "bin/java.exe": true, "lib/modules": true });
+	const java = probeRuntime("java", { config: normalizeConfig({ runtimes: { java: jdk } }), environment: {}, platform: WIN, home: jdk, run: runOk("java 25.0.5"), io: emptyDirs });
+	assert.equal(java.found, true);
+	assert.equal(java.source, "config");
+	assert.equal(java.executable, win32.join(jdk, "bin", "java.exe"));
+	assert.equal(java.root, jdk);
+	assert.equal(java.version, "25.0.5");
+	assert.deepEqual(java.env, { JAVA_HOME: jdk });
+	assert.deepEqual(java.libraries, ["geotools", "jts", "geometry-api-java", "opengis-utils-for-java"]);
+	// .NET: configured as a direct executable path.
+	const dotnetRoot = tree(t, { "dotnet.exe": true });
+	const dotnet = probeRuntime("dotnet", { config: normalizeConfig({ runtimes: { dotnet: win32.join(dotnetRoot, "dotnet.exe") } }), environment: {}, platform: WIN, home: dotnetRoot, run: runOk("11.0.101"), io: emptyDirs });
+	assert.equal(dotnet.found, true);
+	assert.equal(dotnet.executable, win32.join(dotnetRoot, "dotnet.exe"));
+	assert.deepEqual(dotnet.env, { DOTNET_ROOT: dotnetRoot });
+	// Python: config path may be the interpreter itself; a missing configured path falls through to PATH.
+	const pyRoot = tree(t, { "bin/python.exe": true });
+	const py = probeRuntime("python", { config: normalizeConfig({}, [{ name: "x" }]), environment: { PATH: win32.join(pyRoot, "bin") }, platform: WIN, home: pyRoot, knownDirs: [], run: runOk("Python 3.12.16"), io: emptyDirs });
+	assert.equal(py.found, true);
+	assert.equal(py.source, "path");
+	assert.equal(py.executable, win32.join(pyRoot, "bin", "python.exe"));
+	assert.deepEqual(py.python, { interpreter: win32.join(pyRoot, "bin", "python.exe"), version: "3.12.16" });
+	const pyConfig = probeRuntime("python", { config: normalizeConfig({ runtimes: { python: { path: "C:/missing/python.exe" } } }), environment: { PATH: win32.join(pyRoot, "bin") }, platform: WIN, home: pyRoot, knownDirs: [], run: runOk("Python 3.12.16"), io: emptyDirs });
+	assert.equal(pyConfig.source, "path", "a stale configured path falls through to PATH and records the checked locations");
+	assert.ok(pyConfig.checked.includes("config") && pyConfig.checked.includes("C:/missing/python.exe"));
+	assert.ok(pyConfig.checked.includes(win32.join(pyRoot, "bin")));
+	// Docker: configured executable path via runtimes.docker, and the advanced tools.docker override.
+	const dockerDir = tree(t, { "docker.exe": true });
+	const dockerExe = win32.join(dockerDir, "docker.exe");
+	const docker = probeRuntime("docker", { config: normalizeConfig({ runtimes: { docker: dockerExe } }), environment: {}, platform: WIN, home: dockerDir, run: runOk("Docker 27.0"), io: emptyDirs });
+	assert.equal(docker.found, true);
+	assert.equal(docker.executable, dockerExe);
+	assert.equal(docker.version, "27.0");
+	assert.equal(docker.kind, "container");
+	const toolsDocker = probeRuntime("docker", { config: normalizeConfig({ tools: { docker: { binaries: { docker: dockerExe } } } }), environment: {}, platform: WIN, home: dockerDir, run: runOk("Docker 27.0"), io: emptyDirs });
+	assert.equal(toolsDocker.found, true);
+	assert.equal(toolsDocker.source, "config");
+	// Standalone tool configured as an install root (bin/ holds the executable).
+	const wbt = tree(t, { "bin/whitebox_tools.exe": true });
+	const whitebox = probeRuntime("whitebox", { config: normalizeConfig({ runtimes: { whitebox: wbt } }), environment: {}, platform: WIN, home: wbt, run: runOk("WhiteboxTools v2.4.0"), io: emptyDirs });
+	assert.equal(whitebox.found, true);
+	assert.equal(whitebox.executable, win32.join(wbt, "bin", "whitebox_tools.exe"));
+	assert.equal(whitebox.version, "2.4.0");
+	// Unknown runtime and a bundled index runtime with no libraries still produce records.
+	const unknown = probeRuntime("nope", { config: normalizeConfig({}) });
+	assert.equal(unknown.found, false);
+	assert.equal(unknown.error, "unknown runtime nope");
+	assert.equal(unknown.label, "nope");
+	// Node workdir: configured, remembered, workspace fallback, and missing directory.
+	const ws = tree(t, { "package.json": true });
+	const node = probeRuntime("node", { config: normalizeConfig({ runtimes: { node: ws } }), environment: {}, platform: WIN, home: ws, io: emptyDirs });
+	assert.equal(node.found, true);
+	assert.equal(node.workdir, ws);
+	assert.equal(node.source, "config");
+	assert.equal(node.path, ws);
+	assert.equal(node.executable, null);
+	const nodeMissing = probeRuntime("node", { config: normalizeConfig({ runtimes: { node: "Z:/no-such-workspace" } }), environment: {}, platform: WIN, home: ws, io: emptyDirs });
+	assert.equal(nodeMissing.found, false);
+	assert.equal(nodeMissing.workdir, "Z:/no-workspace".replace("no-workspace", "no-such-workspace"));
+	// The standalone runtime's directory fallback without a bin wrapper still finds the executable at the root.
+	const daf = tree(t, { "daf.exe": true });
+	const dafRuntime = probeRuntime("opengis-daf", { config: normalizeConfig({ runtimes: { daf: daf } }), environment: {}, platform: WIN, home: daf, run: runOk("daf 1.0.0"), io: emptyDirs });
+	assert.equal(dafRuntime.found, true);
+	assert.equal(dafRuntime.executable, win32.join(daf, "daf.exe"));
+});
+
+test("probeRuntime honours remembered runtimes before PATH and builds errors for unknown paths", (t) => {
+	const base = scratch(t);
+	const saved = touch(join(base, "PrefJava", "bin", "java.exe"));
+	const pathDir = join(base, "pathbin");
+	touch(join(pathDir, "java.exe"));
+	const prefs = createPrefsStore({ dataRoot: join(base, "dsh") });
+	prefs.rememberRuntime("jdk", { path: join(base, "PrefJava") });
+	const fromPrefs = probeRuntime("java", { config: normalizeConfig({}), prefs, environment: { PATH: pathDir }, platform: WIN, home: base, knownDirs: [], run: runOk("java 21"), io: emptyDirs });
+	assert.equal(fromPrefs.source, "preference");
+	assert.equal(fromPrefs.executable, saved);
+	assert.ok(fromPrefs.checked.includes("preference"));
+	// Configured path wins over the remembered one.
+	const cfgDir = touch(join(base, "CfgJava", "bin", "java.exe"));
+	const cfg = probeRuntime("java", { config: normalizeConfig({ runtimes: { java: join(base, "CfgJava") } }), prefs, environment: { PATH: pathDir }, platform: WIN, home: base, knownDirs: [], run: runOk("java 25"), io: emptyDirs });
+	assert.equal(cfg.source, "config");
+	assert.equal(cfg.executable, cfgDir);
+	// auto=false skips PATH/Python fallbacks but keeps config/preference.
+	const noAuto = probeRuntime("java", { config: normalizeConfig({}), auto: false, environment: { PATH: pathDir }, platform: WIN, home: base, knownDirs: [], run: runOk("java 21"), io: emptyDirs });
+	assert.equal(noAuto.found, false);
+	assert.equal(noAuto.source, "missing");
+	// A configured bare executable name that is not a file resolves by name when it is on disk under a bin dir.
+	const nameOnly = probeRuntime("java", { config: normalizeConfig({ runtimes: { java: win32.join(base, "virtual", "bin") } }), environment: { PATH: pathDir }, platform: WIN, home: base, knownDirs: [], run: runOk("java 17"), io: { statSync: (candidate) => ({ isFile: () => /java\.exe$/iu.test(candidate), isDirectory: () => /virtual|bin/iu.test(candidate) }), readdirSync: noReaddir } });
+	assert.equal(nameOnly.found, true);
+	assert.equal(nameOnly.source, "config");
+	// A bare executable name (no path separator) is accepted as-is.
+	const bareName = probeRuntime("java", { config: normalizeConfig({ runtimes: { java: "java.exe" } }), environment: { PATH: pathDir }, platform: WIN, home: base, knownDirs: [], run: runOk("java 17"), io: emptyDirs });
+	assert.equal(bareName.found, true);
+	assert.equal(bareName.executable, "java.exe");
+	assert.equal(bareName.source, "config");
+	// A configured directory that holds no executable falls through to the next candidate.
+	const emptyDir = tree(t, { "placeholder.txt": true });
+	const fallthrough = probeRuntime("java", { config: normalizeConfig({ runtimes: { java: emptyDir } }), environment: { PATH: pathDir }, platform: WIN, home: base, knownDirs: [], run: runOk("java 17"), io: emptyDirs });
+	assert.equal(fallthrough.found, true);
+	assert.equal(fallthrough.source, "path");
+	assert.equal(fallthrough.executable, join(pathDir, "java.exe"));
+	// Docker remembered under runtimes.docker (not just tools.docker) is honoured before PATH.
+	const dockerDir = touch(join(base, "docker-pref", "docker.exe"));
+	prefs.rememberRuntime("docker", { path: dockerDir });
+	const dockerPref = probeRuntime("docker", { config: normalizeConfig({}), prefs, environment: { PATH: "" }, platform: WIN, home: base, knownDirs: [], run: runOk("Docker 27"), io: emptyDirs });
+	assert.equal(dockerPref.found, true);
+	assert.equal(dockerPref.source, "preference");
+	assert.equal(dockerPref.executable, dockerDir);
+});
+
+test("QGIS release and LTS lines are detected separately from OSGeo4W, Program Files and generic roots", (t) => {
+	const base = scratch(t);
+	// OSGeo4W-like layout shipping only the LTS line: apps/qgis-ltr/bin/qgis_process.exe + wrapper.
+	const osgeo = tree(t, {
+		"bin/gdalinfo.exe": true,
+		"bin/grass86.bat": true,
+		"bin/qgis_process-qgis-ltr.bat": true,
+		"apps/qgis-ltr/bin/qgis_process.exe": true,
+		"apps/qgis-ltr/python/qgis/__init__.py": true,
+		"apps/qgis-ltr/qtplugins/provider_test.dll": true,
+		"apps/qt5/bin/qt.conf": true,
+		"apps/Python312/python.exe": true,
+		"bin/python.exe": true,
+		"share/proj/proj.db": "dir",
+		"apps/gdal/share/gdal/gdalvrt.xsd": true
+	});
+	const ltr = probeRuntime("qgis-ltr", { config: normalizeConfig({}), bundleRoots: [osgeo], environment: {}, platform: WIN, home: base, run: (exe, args) => args[0] === "-c" ? { status: 0, stdout: "3.44.17-Solothurn\n", stderr: "" } : { status: 0, stdout: "QGIS 3.44.17-Solothurn", stderr: "" }, io: undefined });
+	assert.equal(ltr.found, true);
+	assert.equal(ltr.source, "known-dir");
+	assert.equal(ltr.root, osgeo);
+	assert.equal(ltr.prefix, join(osgeo, "apps", "qgis-ltr"));
+	assert.equal(ltr.executable, join(osgeo, "apps", "qgis-ltr", "bin", "qgis_process.exe"));
+	assert.equal(ltr.version, "3.44.17-Solothurn");
+	assert.equal(ltr.binaries.qgis.qgis_process, ltr.executable);
+	assert.deepEqual(ltr.pythons, [join(osgeo, "bin", "python.exe"), join(osgeo, "bin", "python3.exe"), join(osgeo, "apps", "Python312", "python.exe")].filter((candidate, index, all) => all.indexOf(candidate) === index && optionsIsFile(candidate, osgeo)));
+	assert.equal(ltr.env.QGIS_PREFIX_PATH, join(osgeo, "apps", "qgis-ltr"));
+	assert.equal(ltr.env.PYTHONPATH, join(osgeo, "apps", "qgis-ltr", "python"));
+	assert.equal(ltr.env.QT_PLUGIN_PATH, join(osgeo, "apps", "qgis-ltr", "qtplugins"));
+	assert.equal(ltr.env.GDAL_DATA, join(osgeo, "apps", "gdal", "share", "gdal"));
+	assert.equal(ltr.env.PROJ_LIB, join(osgeo, "share", "proj"));
+	assert.equal(ltr.env.PROJ_DATA, join(osgeo, "share", "proj"));
+	assert.equal(ltr.env.PATH, [join(osgeo, "apps", "qgis-ltr", "bin"), join(osgeo, "apps", "qt5", "bin"), join(osgeo, "bin")].join(";"));
+	// The same auto-discovered OSGeo4W root must NOT be claimed by the release runtime.
+	const release = probeRuntime("qgis", { config: normalizeConfig({}), bundleRoots: [osgeo], environment: {}, platform: WIN, home: base, run: () => ({ status: 0, stdout: "QGIS 4.2.3", stderr: "" }) });
+	assert.equal(release.found, false);
+	assert.equal(release.source, "missing");
+	// Standalone Program Files installs: a 4.x release directory and a 3.x LTS directory.
+	const releaseRoot = tree(t, { "bin/qgis_process.exe": true, "bin/qgis_mapserv.fcgi": true, "apps/qgis/bin/qgis_process.exe": true, "bin/python.exe": true });
+	const ltrRoot = tree(t, { "bin/qgis_process-qgis-ltr.bat": true, "bin/qgis_process.exe": true, "bin/python.exe": true });
+	const releaseDetected = probeRuntime("qgis", { config: normalizeConfig({}), bundleRoots: [releaseRoot, ltrRoot], environment: {}, platform: WIN, home: base, run: () => ({ status: 0, stdout: "QGIS 4.2.3", stderr: "" }) });
+	assert.equal(releaseDetected.found, true);
+	assert.equal(releaseDetected.root, releaseRoot);
+	assert.equal(releaseDetected.executable, join(releaseRoot, "apps", "qgis", "bin", "qgis_process.exe"), "the line-specific apps/qgis/bin executable is preferred");
+	assert.equal(releaseDetected.binaries.qgis["qgis_mapserv.fcgi"], join(releaseRoot, "bin", "qgis_mapserv.fcgi"));
+	assert.equal(releaseDetected.version, "4.2.3");
+	// Even when both roots are candidates, each line only claims its own root.
+	const lineRun = (exe, args) => {
+		const isRelease = exe.includes(join(releaseRoot, "apps")) || exe.includes(join(releaseRoot, "bin", "qgis_process-")) === false && exe.startsWith(releaseRoot);
+		return args[0] === "-c" ? { status: 0, stdout: isRelease ? "4.2.3\n" : "3.44.15\n", stderr: "" } : { status: 0, stdout: isRelease ? "QGIS 4.2.3" : "QGIS 3.44.15", stderr: "" };
+	};
+	const ltrDetected = probeRuntime("qgis-ltr", { config: normalizeConfig({}), bundleRoots: [releaseRoot, ltrRoot], environment: {}, platform: WIN, home: base, run: lineRun });
+	assert.equal(ltrDetected.found, true);
+	assert.equal(ltrDetected.root, ltrRoot);
+	assert.equal(ltrDetected.executable, join(ltrRoot, "bin", "qgis_process.exe"));
+	assert.equal(ltrDetected.version, "3.44.15");
+	const releaseOnLtr = probeRuntime("qgis", { config: normalizeConfig({}), bundleRoots: [ltrRoot], environment: {}, platform: WIN, home: base, run: () => ({ status: 0, stdout: "QGIS 3.44.15", stderr: "" }) });
+	assert.equal(releaseOnLtr.found, false, "a 3.x root is not claimed by the release line when it has no release wrapper");
+	// Explicit configuration is never reclassified by the version banner: a configured LTS root works for qgis-ltr and the reverse for qgis.
+	const explicitLtr = probeRuntime("qgis-ltr", { config: normalizeConfig({ runtimes: { "qgis-ltr": ltrRoot } }), bundleRoots: [], environment: {}, platform: WIN, home: base, run: (exe, args) => args[0] === "-c" ? { status: 0, stdout: "3.44.15\n", stderr: "" } : { status: 0, stdout: "QGIS 3.44.15", stderr: "" } });
+	assert.equal(explicitLtr.source, "config");
+	assert.equal(explicitLtr.executable, join(ltrRoot, "bin", "qgis_process.exe"));
+	// Generic layout (no line-specific wrapper): the major version decides during auto-discovery, explicit config keeps any version.
+	const generic = tree(t, { "bin/qgis_process": true });
+	const genericRelease = probeRuntime("qgis", { config: normalizeConfig({}), bundleRoots: [generic], environment: {}, platform: "linux", home: base, run: () => ({ status: 0, stdout: "QGIS 4.0.1", stderr: "" }) });
+	assert.equal(genericRelease.found, true);
+	assert.equal(genericRelease.source, "known-dir");
+	const genericLtr = probeRuntime("qgis-ltr", { config: normalizeConfig({}), bundleRoots: [generic], environment: {}, platform: "linux", home: base, run: () => ({ status: 0, stdout: "QGIS 3.40.12", stderr: "" }) });
+	assert.equal(genericLtr.found, true);
+	const wrongLine = probeRuntime("qgis-ltr", { config: normalizeConfig({}), bundleRoots: [generic], environment: {}, platform: "linux", home: base, run: () => ({ status: 0, stdout: "QGIS 4.2.3", stderr: "" }) });
+	assert.equal(wrongLine.found, false, "a 4.x generic root is not claimed by the LTS line during auto-discovery");
+	const genericExplicit = probeRuntime("qgis-ltr", { config: normalizeConfig({ runtimes: { "qgis-ltr": generic } }), bundleRoots: [], environment: {}, platform: "linux", home: base, run: () => ({ status: 0, stdout: "QGIS 4.2.3", stderr: "" }) });
+	assert.equal(genericExplicit.found, true, "an explicitly configured path is used as given");
+	assert.equal(genericExplicit.source, "config");
+	// A configured wrapper path (.bat): executable points at the wrapper.
+	const wrapperPath = join(ltrRoot, "bin", "qgis_process-qgis-ltr.bat");
+	const wrapper = probeRuntime("qgis-ltr", { config: normalizeConfig({ runtimes: { "qgis-ltr": wrapperPath } }), bundleRoots: [], environment: {}, platform: WIN, home: base, run: () => ({ status: 0, stdout: "QGIS 3.44.15", stderr: "" }) });
+	assert.equal(wrapper.found, true);
+	assert.equal(wrapper.executable, wrapperPath);
+	// A configured bin directory underneath an apps/qgis-ltr prefix resolves the prefix and install root.
+	const ltrOnly = probeRuntime("qgis-ltr", { config: normalizeConfig({ runtimes: { "qgis-ltr": join(osgeo, "apps", "qgis-ltr", "bin") } }), bundleRoots: [], environment: {}, platform: WIN, home: base, run: (exe, args) => args[0] === "-c" ? { status: 0, stdout: "3.44.17\n", stderr: "" } : { status: 0, stdout: "QGIS 3.44.17", stderr: "" } });
+	assert.equal(ltrOnly.found, true);
+	assert.equal(ltrOnly.prefix, join(osgeo, "apps", "qgis-ltr"));
+	assert.equal(ltrOnly.root, osgeo);
+	assert.equal(ltrOnly.source, "config");
+	// Python-only QGIS install (no qgis_process): PyQGIS still satisfies the qgis library.
+	const pyOnly = tree(t, { "bin/python.exe": true, "apps/Python312/python.exe": true, "apps/Python312/Lib/site-packages/qgis/core.py": true, "bin/qgis_process-qgis-ltr.bat": true });
+	const pyOnlyRuntime = probeRuntime("qgis-ltr", { config: normalizeConfig({ runtimes: { "qgis-ltr": pyOnly } }), bundleRoots: [], environment: {}, platform: WIN, home: base, run: (exe, args) => args[0] === "-c" ? { status: 0, stdout: "3.44.15\n", stderr: "" } : { status: 1, stdout: "", stderr: "" } });
+	assert.equal(pyOnlyRuntime.found, true);
+	assert.notEqual(pyOnlyRuntime.pyqgis, null);
+	assert.equal(pyOnlyRuntime.pyqgis.version, "3.44.15");
+	// A configured root that provides nothing is missing.
+	const emptyRoot = tree(t, { "readme.txt": true });
+	const empty = probeRuntime("qgis", { config: normalizeConfig({ runtimes: { qgis: emptyRoot } }), bundleRoots: [], environment: {}, platform: WIN, home: base, run: runFail });
+	assert.equal(empty.found, false);
+	assert.ok(empty.checked.includes(emptyRoot));
+	// A root without any QGIS files is skipped by auto-discovery (not claimed by either line).
+	assert.equal(probeRuntime("qgis", { config: normalizeConfig({}), bundleRoots: [emptyRoot], environment: {}, platform: WIN, home: base, run: runFail }).found, false);
+	assert.equal(probeRuntime("qgis-ltr", { config: normalizeConfig({}), bundleRoots: [emptyRoot], environment: {}, platform: WIN, home: base, run: runFail }).found, false);
+	// A Python-only generic root is matched to the line by its PyQGIS version during auto-discovery.
+	const pyGeneric = tree(t, { "bin/python.exe": true });
+	const pyGenericLtr = probeRuntime("qgis-ltr", { config: normalizeConfig({}), bundleRoots: [pyGeneric], environment: {}, platform: WIN, home: base, run: (exe, args) => args[0] === "-c" ? { status: 0, stdout: "3.44.15\n", stderr: "" } : { status: 1, stdout: "", stderr: "" } });
+	assert.equal(pyGenericLtr.found, true);
+	assert.equal(pyGenericLtr.pyqgis.version, "3.44.15");
+	assert.equal(pyGenericLtr.executable, join(pyGeneric, "bin", "python.exe"));
+	const pyGenericRelease = probeRuntime("qgis", { config: normalizeConfig({}), bundleRoots: [pyGeneric], environment: {}, platform: WIN, home: base, run: (exe, args) => args[0] === "-c" ? { status: 0, stdout: "4.2.3\n", stderr: "" } : { status: 1, stdout: "", stderr: "" } });
+	assert.equal(pyGenericRelease.found, true);
+	assert.equal(pyGenericRelease.version, "4.2.3");
+	const pyGenericWrong = probeRuntime("qgis", { config: normalizeConfig({}), bundleRoots: [pyGeneric], environment: {}, platform: WIN, home: base, run: (exe, args) => args[0] === "-c" ? { status: 0, stdout: "3.44.15\n", stderr: "" } : { status: 1, stdout: "", stderr: "" } });
+	assert.equal(pyGenericWrong.found, false, "a 3.x generic Python-only root is not claimed by the release line during auto-discovery");
+	// A wrapper-only OSGeo4W root (no qgis_process.exe, no PyQGIS interpreter reporting success) still has an executable.
+	const wrapperOnly = tree(t, { "bin/qgis_process-qgis-ltr.bat": true });
+	const wrapperRuntime = probeRuntime("qgis-ltr", { config: normalizeConfig({}), bundleRoots: [wrapperOnly], environment: {}, platform: WIN, home: base, run: (exe) => ({ status: 0, stdout: "QGIS 3.44.15", stderr: "" }) });
+	assert.equal(wrapperRuntime.found, true);
+	assert.equal(wrapperRuntime.executable, join(wrapperOnly, "bin", "qgis_process-qgis-ltr.bat"));
+	assert.equal(wrapperRuntime.source, "known-dir");
+	// A configured executable inside an apps/qgis/bin prefix resolves prefix and install root; a configured prefix directory does too.
+	const prefixExec = probeRuntime("qgis", { config: normalizeConfig({ runtimes: { qgis: join(releaseRoot, "apps", "qgis", "bin", "qgis_process.exe") } }), bundleRoots: [], environment: {}, platform: WIN, home: base, run: runOk("QGIS 4.2.3") });
+	assert.equal(prefixExec.found, true);
+	assert.equal(prefixExec.prefix, join(releaseRoot, "apps", "qgis"));
+	assert.equal(prefixExec.root, releaseRoot);
+	const prefixDir = probeRuntime("qgis", { config: normalizeConfig({ runtimes: { qgis: join(releaseRoot, "apps", "qgis") } }), bundleRoots: [], environment: {}, platform: WIN, home: base, run: runOk("QGIS 4.2.3") });
+	assert.equal(prefixDir.found, true);
+	assert.equal(prefixDir.prefix, join(releaseRoot, "apps", "qgis"));
+	assert.equal(prefixDir.root, releaseRoot);
+	// A configured release bin directory that is not under a qgis/qgis-ltr prefix uses its parent as root.
+	const flatBin = tree(t, { "bin/qgis_process.exe": true });
+	const flat = probeRuntime("qgis", { config: normalizeConfig({ runtimes: { qgis: join(flatBin, "bin") } }), bundleRoots: [], environment: {}, platform: WIN, home: base, run: runOk("QGIS 4.2.3") });
+	assert.equal(flat.found, true);
+	assert.equal(flat.root, flatBin);
+	assert.equal(flat.prefix, flatBin);
+	// OSGeo4W layout scanning: gdal/proj/grass wrapper/pdal, python osgeo probe and env derivation.
+	const osgeoRuntime = probeRuntime("osgeo4w", { config: normalizeConfig({ runtimes: { osgeo4w: osgeo } }), bundleRoots: [], environment: { PATH: "" }, platform: WIN, home: base, run: (exe, args) => args[0] === "-c" ? { status: 0, stdout: "3.13.4\n", stderr: "" } : runOk("x")() });
+	assert.equal(osgeoRuntime.found, true);
+	assert.deepEqual(osgeoRuntime.binaries.gdal.gdalinfo, join(osgeo, "bin", "gdalinfo.exe"));
+	assert.equal(osgeoRuntime.binaries.grass.grass, join(osgeo, "bin", "grass86.bat"));
+	assert.equal(osgeoRuntime.pythons.length >= 2, true);
+	assert.equal(osgeoRuntime.python.interpreter, osgeoRuntime.pythons[0]);
+	assert.equal(osgeoRuntime.python.version, "3.13.4");
+	assert.equal(osgeoRuntime.env.GDAL_DATA, join(osgeo, "apps", "gdal", "share", "gdal"));
+	assert.equal(osgeoRuntime.env.PROJ_LIB, join(osgeo, "share", "proj"));
+	assert.equal(osgeoRuntime.env.PATH, join(osgeo, "bin"));
+});
+
+/** Report whether a candidate path exists under a base directory (real filesystem). */
+function optionsIsFile(candidate, base) {
+	try {
+		return statSync(candidate).isFile() && candidate.startsWith(base);
+	} catch {
+		return false;
+	}
+}
+
+test("discoverTools shares runtime results across libraries and reports the covering runtime", (t) => {
+	const base = scratch(t);
+	const jdk = tree(t, { "bin/java.exe": true });
+	const osgeo = tree(t, { "bin/gdalinfo.exe": true, "bin/ogr2ogr.exe": true, "bin/projinfo.exe": true, "bin/pdal.exe": true, "share/proj/proj.db": "dir", "apps/gdal/share/gdal/gdalvrt.xsd": true });
+	const snapshot = discoverTools({
+		config: normalizeConfig({ runtimes: { java: jdk, osgeo4w: osgeo } }),
+		environment: { PATH: "" },
+		platform: WIN,
+		home: base,
+		cwd: base,
+		bundleRoots: [],
+		knownDirs: [],
+		run: (exe, args) => args[0] === "-c" ? { status: 1, stdout: "", stderr: "" } : { status: 0, stdout: /java/iu.test(exe) ? "java 25.0.5" : exe.includes("pdal") ? "pdal 2.10.0" : "GDAL 3.13.4", stderr: "" }
+	});
+	assert.equal(snapshot.runtimes.java.found, true);
+	assert.equal(snapshot.runtimes.osgeo4w.found, true);
+	assert.equal(snapshot.runtimes.docker.found, false);
+	for (const library of ["geotools", "jts", "geometry-api-java", "opengis-utils-for-java"]) {
+		const record = snapshot.tools[library];
+		assert.equal(record.found, true, library);
+		assert.equal(record.runtime, "java");
+		assert.equal(record.source, "config");
+		assert.equal(record.executable, win32.join(jdk, "bin", "java.exe"));
+		assert.equal(record.binaries.java.version, "25.0.5");
+	}
+	for (const library of ["gdal", "proj"]) {
+		const record = snapshot.tools[library];
+		assert.equal(record.found, true, library);
+		assert.equal(record.runtime, "osgeo4w");
+		assert.equal(record.source, "config");
+		assert.ok(record.checked.includes("runtime:osgeo4w"));
+		assert.equal(record.env.GDAL_DATA, join(osgeo, "apps", "gdal", "share", "gdal"));
+	}
+	assert.deepEqual(snapshot.tools.pdal.binaries.pdal, { path: join(osgeo, "bin", "pdal.exe"), version: "2.10.0" });
+	assert.equal(snapshot.tools.grass.found, false, "no grass wrapper in this OSGeo4W tree");
+	assert.equal(snapshot.tools["opengis-all"].runtime, null);
+	assert.equal(snapshot.tools["opengis-all"].source, "skill");
+	// summarizeEnvironment and summarizeRuntimes expose compact evidence.
+	const env = summarizeEnvironment(snapshot);
+	assert.equal(env.gdal.runtime, "osgeo4w");
+	assert.equal(env.jts.path, win32.join(jdk, "bin", "java.exe"));
+	assert.equal(env.jts.version, "25.0.5");
+	const runtimes = summarizeRuntimes(snapshot);
+	assert.equal(runtimes.java.found, true);
+	assert.equal(runtimes.java.kind, "language");
+	assert.equal(runtimes.java.label, "Java 运行时（JDK/JRE）");
+	assert.equal(runtimes.osgeo4w.prefix, null);
+	assert.deepEqual(runtimes.java.libraries, ["geotools", "jts", "geometry-api-java", "opengis-utils-for-java"]);
+	assert.equal(runtimes.docker.path, null);
+	assert.deepEqual(summarizeRuntimes(undefined), {});
+});
+
+test("QGIS libraries combine the qgis and qgis-ltr runtime records, preferring configured lines", (t) => {
+	const base = scratch(t);
+	const ltrRoot = tree(t, { "apps/qgis-ltr/bin/qgis_process.exe": true, "apps/qgis-ltr/python/qgis/__init__.py": true, "bin/python.exe": true });
+	const releaseRoot = tree(t, { "bin/qgis_process.exe": true, "apps/qgis/bin/qgis_process.exe": true });
+	const options = {
+		config: normalizeConfig({ runtimes: { qgis: releaseRoot, "qgis-ltr": ltrRoot } }),
+		environment: { PATH: "" },
+		platform: WIN,
+		home: base,
+		bundleRoots: [],
+		knownDirs: [],
+		run: (exe, args) => args[0] === "-c" ? { status: 0, stdout: "3.44.15\n", stderr: "" } : { status: 0, stdout: exe.includes("qgis-ltr") ? "QGIS 3.44.15" : "QGIS 4.2.3", stderr: "" }
+	};
+	const snapshot = discoverTools(options);
+	assert.equal(snapshot.runtimes.qgis.found, true);
+	assert.equal(snapshot.runtimes["qgis-ltr"].found, true);
+	assert.equal(snapshot.tools.qgis.found, true);
+	assert.equal(snapshot.tools.qgis.runtime, "qgis", "the release line is listed first and wins when both are configured");
+	assert.equal(snapshot.tools.qgis.binaries.qgis_process.path, win32.join(releaseRoot, "apps", "qgis", "bin", "qgis_process.exe"));
+	assert.equal(snapshot.tools.qgis.binaries.qgis_process.version, "4.2.3");
+	assert.equal(snapshot.tools.qgis.python, null, "no PyQGIS probe was run without a bundled python in the release root");
+	assert.equal(snapshot.tools.qgis.env.QGIS_PREFIX_PATH, win32.join(releaseRoot, "apps", "qgis"));
+	assert.deepEqual(snapshot.tools.qgis.checked, ["runtime:qgis"]);
+	// Only LTS configured: the qgis library is satisfied by the qgis-ltr line and reports it.
+	const ltrOnly = discoverTools({ ...options, config: normalizeConfig({ runtimes: { "qgis-ltr": ltrRoot } }) });
+	assert.equal(ltrOnly.tools.qgis.found, true);
+	assert.equal(ltrOnly.tools.qgis.runtime, "qgis-ltr");
+	assert.equal(ltrOnly.tools.qgis.root, ltrRoot);
+	assert.equal(ltrOnly.tools.qgis.env.QGIS_PREFIX_PATH, join(ltrRoot, "apps", "qgis-ltr"));
+	const py = ltrOnly.tools.qgis.python;
+	assert.equal(py.module, "qgis");
+	assert.equal(py.version, "3.44.15");
+	// Neither line available: the qgis library is missing and keeps its checked locations.
+	// Neither line configured and no importable bindings (the import probe fails): the qgis library is missing.
+	const none = discoverTools({ ...options, config: normalizeConfig({}), bundleRoots: [], run: (exe, args) => args[0] === "-c" ? { status: 1, stdout: "", stderr: "ModuleNotFoundError" } : { status: 1, stdout: "", stderr: "" } });
+	assert.equal(none.runtimes.qgis.found, false);
+	assert.equal(none.runtimes["qgis-ltr"].found, false);
+	assert.equal(none.tools.qgis.found, false);
+	assert.equal(none.tools.qgis.source, "missing");
+	assert.ok(none.tools.qgis.checked.includes("python-import"));
+	// knownBundleRoots lists OSGeo4W/Program Files/HOME roots for qgis and qgis-ltr without duplicates.
+	const roots = knownBundleRoots("qgis-ltr", { platform: "linux", environment: {}, home: "/home/u", io: emptyDirs });
+	assert.equal(roots.includes("/usr"), true);
+	assert.deepEqual(knownBundleRoots("unknown", { platform: "linux", environment: {}, home: "/home/u", io: emptyDirs }), []);
+	const winRoots = knownBundleRoots("qgis", { platform: "win32", environment: { OSGEO4W_ROOT: "D:/OSGeo4W", ProgramFiles: "C:/PF" }, home: "C:/Users/u", io: emptyDirs });
+	assert.equal(winRoots[0], "D:/OSGeo4W");
+	assert.ok(winRoots.includes(win32.join("C:/PF", "QGIS")) === false);
+	assert.deepEqual(knownBundleRoots("osgeo4w", { platform: "win32", environment: { OSGEO4W_ROOT: "D:/OSGeo4W" }, home: "C:/Users/u", io: emptyDirs }), ["D:/OSGeo4W", "C:\\OSGeo4W", "C:\\OSGeo4W64"]);
 });

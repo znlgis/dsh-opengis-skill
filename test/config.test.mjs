@@ -15,6 +15,7 @@ import {
 	normalizeDiscovery,
 	normalizePrefer,
 	normalizeRemember,
+	normalizeRuntimes,
 	normalizeTools
 } from "../lib/config.js";
 import { createProvider } from "../lib/index.js";
@@ -25,12 +26,13 @@ const skills = readdirSync(join(root, "assets"))
 	.map((name) => ({ name }));
 
 test("config fields and defaults are exact", () => {
-	assert.deepEqual([...CONFIG_FIELDS], ["scenario", "groups", "skills", "exclude", "tools", "discovery", "prefer", "remember"]);
+	assert.deepEqual([...CONFIG_FIELDS], ["scenario", "groups", "skills", "exclude", "runtimes", "tools", "discovery", "prefer", "remember"]);
 	assert.deepEqual([...EXTRA_TOOL_IDS], ["docker"]);
 	assert.deepEqual({ ...DEFAULT_DISCOVERY, extraPaths: [...DEFAULT_DISCOVERY.extraPaths] }, { auto: true, extraPaths: [], probeTimeoutMs: 3000, cacheTtlMs: 300000 });
 	assert.deepEqual({ ...DEFAULT_REMEMBER }, { enabled: true });
 	const empty = normalizeConfig(undefined);
 	assert.deepEqual(empty, {
+		runtimes: {},
 		tools: {},
 		discovery: { auto: true, extraPaths: [], probeTimeoutMs: 3000, cacheTtlMs: 300000 },
 		prefer: [],
@@ -134,7 +136,7 @@ test("discovery, prefer and remember normalize valid values", () => {
 
 test("the documented config example parses and the real package stays loadable", () => {
 	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-	assert.equal(pkg.version, "0.8.0");
+	assert.equal(pkg.version, "0.9.0");
 	assert.match(pkg.engines.dsh, /^>=0\.2\.0-rc\.2 <0\.5\.0-0$/u);
 	const example = {
 		scenario: "web",
@@ -149,4 +151,91 @@ test("the documented config example parses and the real package stays loadable",
 	const normalized = normalizeConfig(example, skills);
 	assert.deepEqual(normalized.prefer, ["gdal", "qgis"]);
 	assert.equal(Object.keys(normalized.tools).length, 2);
+	// The runtime-first example documented in README 0.9.0 parses as well.
+	const runtimeExample = {
+		prefer: ["qgis", "gdal"],
+		runtimes: {
+			python: "C:\\OSGeo4W\\apps\\Python312\\python.exe",
+			java: { path: "C:\\Program Files\\Eclipse Adoptium\\jdk-25\\bin\\java.exe", env: { JAVA_HOME: "C:\\Program Files\\Eclipse Adoptium\\jdk-25" } },
+			dotnet: "C:\\Program Files\\dotnet\\dotnet.exe",
+			docker: "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe",
+			node: { path: "D:\\self\\code\\my-web-gis" },
+			osgeo4w: "C:\\OSGeo4W",
+			qgis: "C:\\Program Files\\QGIS 4.2.3",
+			"qgis-ltr": "C:\\Program Files\\QGIS 3.44.15"
+		}
+	};
+	const runtimeConfig = normalizeConfig(runtimeExample, skills);
+	assert.deepEqual(Object.keys(runtimeConfig.runtimes), ["python", "java", "dotnet", "docker", "node", "osgeo4w", "qgis", "qgis-ltr"]);
+	assert.equal(runtimeConfig.runtimes.node.path, "D:\\self\\code\\my-web-gis");
+	assert.deepEqual(runtimeConfig.runtimes.java.env, { JAVA_HOME: "C:\\Program Files\\Eclipse Adoptium\\jdk-25" });
+});
+
+test("runtimes normalize aliases, string/object forms and env maps", () => {
+	assert.deepEqual(normalizeRuntimes(undefined), {});
+	assert.deepEqual(normalizeRuntimes({}), {});
+	assert.deepEqual(normalizeRuntimes({ PY: "  C:/Python/python.exe  " }), { python: { path: "C:/Python/python.exe" } });
+	assert.deepEqual(normalizeRuntimes({ qgis: { root: "C:/QGIS" }, "qgis-ltr": "C:/QGIS-LTR" }), { qgis: { path: "C:/QGIS" }, "qgis-ltr": { path: "C:/QGIS-LTR" } });
+	assert.deepEqual(normalizeRuntimes({ java: { path: "C:/JDK/bin/java.exe", env: { JAVA_HOME: "C:/JDK" } } }), { java: { path: "C:/JDK/bin/java.exe", env: { JAVA_HOME: "C:/JDK" } } });
+	assert.deepEqual(normalizeRuntimes({ node: { env: { NODE_ENV: "development" } } }), { node: { env: { NODE_ENV: "development" } } });
+	// Later aliases merge into the same canonical entry.
+	assert.deepEqual(normalizeRuntimes({ "qgis-lts": "C:/LTS", "qgis-ltr": { path: "D:/LTS" } }), { "qgis-ltr": { path: "D:/LTS" } });
+	assert.throws(() => normalizeRuntimes("C:/x"), /runtimes" must be an object/u);
+	assert.throws(() => normalizeRuntimes([]), /runtimes" must be an object/u);
+	assert.throws(() => normalizeRuntimes({ nope: "C:/x" }), /unknown runtime "nope"/u);
+	assert.throws(() => normalizeRuntimes({ python: "   " }), /runtimes\.python" must be a non-empty path string/u);
+	assert.throws(() => normalizeRuntimes({ python: 42 }), /runtimes\.python" must be a path string or an object/u);
+	assert.throws(() => normalizeRuntimes({ python: { path: "" } }), /runtimes\.python\.path/u);
+	assert.throws(() => normalizeRuntimes({ python: { path: 7 } }), /runtimes\.python\.path/u);
+	assert.throws(() => normalizeRuntimes({ python: { unknown: 1 } }), /unknown field "unknown"/u);
+	assert.throws(() => normalizeRuntimes({ python: { env: { "BAD NAME": "x" } } }), /must map variable names/u);
+	assert.throws(() => normalizeRuntimes({ python: { env: { PATH: 1 } } }), /must map variable names/u);
+	assert.throws(() => normalizeRuntimes({ python: { env: [] } }), /must be an object of environment variables/u);
+});
+
+test("runtime entries cover every library of their runtime, with tools overriding them", () => {
+	const config = normalizeConfig({
+		runtimes: {
+			python: "C:/Python/python.exe",
+			java: { path: "C:/JDK/bin/java.exe" },
+			osgeo4w: "C:/OSGeo4W",
+			qgis: "C:/Program Files/QGIS 4.2.3",
+			docker: "C:/Docker/docker.exe"
+		},
+		tools: { gdal: { root: "D:/CustomGDAL" }, postgis: { root: "C:/pg" } }
+	});
+	for (const library of ["shapely", "geopandas", "geopipe-agent", "stac-cog-titiler", "geolibre"]) {
+		assert.equal(isConfiguredTool(config, library), true, library + " is covered by runtimes.python");
+		assert.equal(hasExplicitPath(config, library), true);
+	}
+	for (const library of ["geotools", "jts", "geometry-api-java", "opengis-utils-for-java"]) assert.equal(hasExplicitPath(config, library), true, library);
+	for (const library of ["gdal", "proj", "grass", "pdal", "geos", "spatialite", "mapserver"]) assert.equal(hasExplicitPath(config, library), true, library + " is covered by runtimes.osgeo4w");
+	assert.equal(hasExplicitPath(config, "qgis"), true);
+	for (const library of ["postgis", "geoserver", "geoserver-cloud", "geonode", "opendronemap"]) assert.equal(isConfiguredTool(config, library), true, library + " is covered by runtimes.docker");
+	assert.equal(hasExplicitPath(config, "postgis"), true, "an explicit tools.<service> override still counts");
+	assert.equal(hasExplicitPath(config, "geoserver"), false, "runtimes.docker pins the CLI, not service credentials/client paths");
+	assert.equal(hasExplicitPath(config, "leaflet"), false);
+	assert.equal(hasExplicitPath(config, "whitebox"), false);
+	// Only one QGIS line configured still covers the qgis library; configuring LTS alone is enough too.
+	const ltsOnly = normalizeConfig({ runtimes: { "qgis-ltr": "C:/QGIS-LTR" } });
+	assert.equal(hasExplicitPath(ltsOnly, "qgis"), true);
+	assert.equal(isConfiguredTool(normalizeConfig({ runtimes: { qgis: { env: { QGIS_PREFIX_PATH: "C:/q" } } } }), "qgis"), true);
+	// Env-only runtime entries count as configured but not as an explicit path.
+	assert.equal(hasExplicitPath(normalizeConfig({ runtimes: { python: { env: { PYTHONPATH: "C:/x" } } } }), "shapely"), false);
+	assert.equal(isConfiguredTool(normalizeConfig({ runtimes: { python: { env: { PYTHONPATH: "C:/x" } } } }), "shapely"), true);
+	// configuredLibraries expands runtime entries to their libraries in runtime order.
+	const libraries = configuredLibraries(config);
+	assert.equal(libraries.includes("shapely"), true);
+	assert.equal(libraries.includes("geotools"), true);
+	assert.equal(libraries.includes("gdal"), true);
+	assert.equal(libraries.includes("qgis"), true);
+	assert.equal(libraries.includes("postgis"), true);
+	assert.equal(libraries.includes("postgis"), true);
+	assert.equal(libraries[1], "postgis");
+	assert.equal(libraries[libraries.length - 1], "docker", "the Docker CLI id is kept as an extra tool id");
+	assert.equal(libraries.filter((id) => id === "gdal").length, 1, "tools and runtimes entries merge without duplicates");
+	assert.equal(hasExplicitPath(undefined, "gdal"), false);
+	assert.equal(isConfiguredTool(undefined, "gdal"), false);
+	assert.deepEqual(configuredLibraries(undefined), []);
+	assert.deepEqual(configuredLibraries(normalizeConfig({ runtimes: { "qgis-lts": "C:/LTS" } })), ["qgis"]);
 });

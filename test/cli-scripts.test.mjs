@@ -276,7 +276,30 @@ test("diagnose cli returns 0 for a healthy report and 1 for an unhealthy one", (
   assert.equal(JSON.parse(logged[0]).healthy, true);
   const sick = diagnoseCli(["--human"], { diagnose: () => ({ ...healthyReport(), healthy: false }), log: (line) => logged.push(line) });
   assert.equal(sick, 1);
-  assert.match(logged[1], /结论：存在问题/u);
+	assert.match(logged[1], /结论：存在问题/u);
+});
+
+test("diagnose renderHuman lists runtimes, missing runtimes and preference counts", () => {
+	const human = renderHuman({
+		...healthyReport(),
+		packages: undefined,
+		runtimes: {
+			python: { found: true, source: "known-dir", path: "C:/Python/python.exe", version: "3.12.16" },
+			"qgis-ltr": { found: true, source: "config", path: "C:/QGIS/apps/qgis-ltr/bin/qgis_process.exe", version: "3.44.17" },
+			docker: { found: false, source: "missing", path: null, version: null },
+			java: { found: false, source: "missing", path: null, version: null }
+		},
+		preferences: { file: "C:/prefs.json", count: 3, runtimes: { python: {} }, tools: {}, runtimeCount: 1 }
+	});
+	assert.match(human, /可用运行时\/套装：python\(known-dir，C:\/Python\/python\.exe，v3\.12\.16\)、qgis-ltr\(config，C:\/QGIS\/apps\/qgis-ltr\/bin\/qgis_process\.exe，v3\.44\.17\)/u);
+	assert.match(human, /未发现运行时\/套装：docker、java/u);
+	assert.match(human, /已记住 3 项：运行时 1、工具 2/u);
+	// Older reports without runtimes or with a count only still render.
+	const legacy = renderHuman({ ...healthyReport(), preferences: { file: null, count: 2, runtimes: {}, tools: {} } });
+	assert.match(legacy, /确认偏好：未定位（已记住 2 项：运行时 0、工具 2）/u);
+	const noFound = renderHuman({ ...healthyReport(), runtimes: { docker: { found: false, source: "missing", path: null, version: null } } });
+	assert.equal(noFound.includes("可用运行时/套装"), false);
+	assert.match(noFound, /未发现运行时\/套装：docker/u);
 });
 test("both CLIs run through their entry-point guards with a real spawn", () => {
   const compat = spawnSync(process.execPath, [resolve(here, "../scripts/compat-report.mjs"), "--out", join(tmpdir(), "compat-entry.md"), "--json"], {

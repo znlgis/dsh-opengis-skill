@@ -90,7 +90,10 @@ export interface OpenGisToolConfig {
 	env?: Record<string, string>;
 }
 
-/** Plugin config: trim the bundled catalog and configure v0.7.0 tool discovery. */
+/** One runtime/bundle entry: an install path (string) or { path/root, env } (probe subprocess only). */
+export type OpenGisRuntimeConfig = string | { path?: string; root?: string; env?: Record<string, string> };
+
+/** Plugin config: trim the bundled catalog and configure runtime-first discovery. */
 export interface OpenGisSkillConfig {
 	/** Scenario preset ("web", "server", "data" or "all"); unions with "groups". */
 	scenario?: string;
@@ -100,6 +103,8 @@ export interface OpenGisSkillConfig {
 	skills?: string[];
 	/** Skill deny list, applied last. */
 	exclude?: string[];
+	/** Primary runtime/bundle configuration (v0.9.0): python, java, dotnet, docker, node, osgeo4w, qgis, qgis-ltr, whitebox, duckdb, opengis-daf. */
+	runtimes?: Record<string, OpenGisRuntimeConfig>;
 	/** Explicit per-library paths/roots/env; unknown tool ids are rejected at load. */
 	tools?: Record<string, OpenGisToolConfig>;
 	/** Local discovery policy: auto, extraPaths, probeTimeoutMs (default 3000), cacheTtlMs (default 300000). */
@@ -181,14 +186,16 @@ export interface OpenGisDiagnosis {
 	healthy: boolean;
 	/** Internal failures that do not fit the contract fields. */
 	problems: string[];
-	/** v0.7.0: per-library discovery results (found, source, root, binaries, python, node, env, checked). */
-	tools: Record<string, { found: boolean; source: string; root: string | null; binaries: Record<string, { path: string; version: string | null }>; python: unknown; node: unknown; env: Record<string, string>; checked: string[]; error: string | null }>;
-	/** v0.7.0: discovery summary (checkedAt, auto, extraPaths, probeTimeoutMs, cacheTtlMs, available, sources). */
+	/** v0.9.0: per-library discovery results (runtime, executable, found, source, root, binaries, python, node, env, checked, error). */
+	tools: Record<string, { runtime: string | null; found: boolean; source: string; root: string | null; executable: string | null; binaries: Record<string, { path: string; version: string | null }>; python: unknown; node: unknown; env: Record<string, string>; checked: string[]; error: string | null }>;
+	/** v0.9.0: runtime/bundle discovery summary keyed by runtime id. */
+	runtimes: Record<string, unknown>;
+	/** v0.7.0: discovery summary (checkedAt, auto, extraPaths, probeTimeoutMs, cacheTtlMs, available, sources; v0.9.0 adds runtimesAvailable). */
 	discovery: Record<string, unknown>;
-	/** v0.7.0: normalized tools/discovery/prefer/remember config plus any config error. */
+	/** v0.7.0: normalized runtimes/tools/discovery/prefer/remember config plus any config error. */
 	config: Record<string, unknown>;
-	/** v0.7.0: preferences file location, existence, read error and remembered tools (read-only). */
-	preferences: { file: string | null; exists: boolean; error: string | null; tools: Record<string, OpenGisToolConfig>; count: number };
+	/** v0.9.0: preferences file location, existence, read error and remembered runtimes/tools (read-only, schema v2). */
+	preferences: { file: string | null; exists: boolean; error: string | null; runtimes: Record<string, { path?: string; env?: Record<string, string> }>; tools: Record<string, OpenGisToolConfig>; count: number; runtimeCount: number; toolCount: number };
 	/** v0.7.0: recipe coverage check against the catalog. */
 	recipes: { skills: number; problems: string[] };
 	/** v0.7.0: compact environment evidence per library. */

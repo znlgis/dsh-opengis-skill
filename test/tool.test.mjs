@@ -41,6 +41,7 @@ function makeTool(fx, overrides = {}) {
 		home: join(fx.base, "home"),
 		dataRoot: join(fx.base, "dsh"),
 		cwd: fx.base,
+		knownDirs: [],
 		prefsMemory: overrides.prefsMemory,
 		getContext: overrides.getContext ?? (() => ({ userQuestions: overrides.noUserQuestions === true ? undefined : userQuestions })),
 		run: overrides.run ?? ((exe, args) => ({ status: 0, stdout: args[0] === "-c" ? "1.0.0" : "tool 3.13.4", stderr: "" })),
@@ -132,7 +133,10 @@ test("G1 asks, records on primary and remembers when chosen", async () => {
 	assert.equal(runtime.intent.get("session-1").library, "gdal");
 	assert.equal(existsSync(join(fx.base, "dsh", "plugin-data", "opengis-skill", "preferences.json")), true);
 	const remembered = createPrefsStore({ dataRoot: join(fx.base, "dsh") }).read();
-	assert.equal(remembered.tools.gdal.root, fx.gdalRoot);
+	// GDAL belongs to the OSGeo4W bundle: one runtime entry covers every covered tool.
+	assert.equal(remembered.runtimes.osgeo4w.path, fx.gdalRoot);
+	assert.deepEqual(remembered.tools, {});
+	assert.deepEqual(result.rememberedRuntime, { runtime: "osgeo4w", path: fx.gdalRoot });
 	// Without "remember" nothing is persisted.
 	const second = makeTool(fx, { config: { tools: { gdal: { root: fx.gdalRoot } }, remember: { enabled: true } } });
 	second.userQuestions.answer = { answers: [{ id: QUESTION_ID, selected: ["采用主选：GDAL/OGR（gdal） (Recommended)"] }, { id: REMEMBER_ID, selected: [OPTION.REMEMBER_NO] }] };
@@ -413,7 +417,9 @@ test("tool edge cases: risky card, no-agent confirmation, binary fill-path and u
 	assert.equal(binaryResult.status, "confirmed");
 	assert.equal(binaryResult.selected.binaries.qgis_process, join(fx.qgisBin, "qgis_process.exe"));
 	const stored = createPrefsStore({ dataRoot: join(fx.base, "dsh") }).read();
-	assert.equal(stored.tools.qgis.binaries.qgis_process, join(fx.qgisBin, "qgis_process.exe"));
+	assert.equal(stored.runtimes.qgis.path, join(fx.qgisBin, "qgis_process.exe"));
+	assert.deepEqual(stored.tools, {}, "a filled runtime path is remembered as a runtime, not a per-library override");
+	assert.equal(binaryResult.rememberedRuntime.runtime, "qgis");
 	// A path to a directory without the executables still confirms via root inference when the bin layout matches.
 	const byRoot = makeTool(fx, { config: { tools: {}, prefer: [], remember: { enabled: false } }, prefsMemory: true });
 	byRoot.userQuestions.answer = { answers: [{ id: QUESTION_ID, selected: [], custom: fx.qgisRoot }] };
@@ -421,7 +427,7 @@ test("tool edge cases: risky card, no-agent confirmation, binary fill-path and u
 	assert.equal(rootResult.status, "confirmed");
 	assert.equal(rootResult.remembered, false, "remember.enabled=false must not persist a filled path");
 	// The path is still usable for this session's discovery snapshot via the remembered entry in memory.
-	const storedRoot = createPrefsStore({ dataRoot: join(fx.base, "dsh") }).read().tools.qgis;
+	const storedRoot = createPrefsStore({ dataRoot: join(fx.base, "dsh") }).read().runtimes.qgis;
 	assert.equal(storedRoot === undefined || storedRoot.root !== fx.qgisRoot, true, "nothing may be written when remembering is disabled");
 	// A path that does not make the tool discoverable keeps the plan as a draft.
 	const stillMissing = makeTool(fx, { config: { tools: {}, prefer: [] } });
@@ -460,7 +466,13 @@ test("tool edge cases: risky card, no-agent confirmation, binary fill-path and u
 	const rememberedAlt = await altRememberTool.execute({ task: "用 QGIS 做缓冲区" }, execFor({ id: "s-alt", session: { id: "s-alt", header: {} } }));
 	assert.equal(rememberedAlt.status, "confirmed");
 	assert.equal(rememberedAlt.remembered, true);
-	assert.match(rememberedAlt.next, /已记住该工具偏好/u);
+	assert.match(rememberedAlt.next, /已记住该运行时（Python 解释器）偏好/u);
+	assert.equal(rememberedAlt.rememberedRuntime.runtime, "python");
+	assert.equal(existsSync(join(fx.base, "dsh", "plugin-data", "opengis-skill", "preferences.json")), true);
+	const altStored = createPrefsStore({ dataRoot: join(fx.base, "dsh") }).read();
+	// The fake interpreter is a bare "python" name (no root to remember); nothing is written as a per-library override.
+	assert.deepEqual(altStored.tools, {});
+	assert.equal(altStored.runtimes.python === undefined || typeof altStored.runtimes.python.path !== "string", true);
 });
 
 test("inspect reports sparse records and input fields; runtime defaults work", async () => {

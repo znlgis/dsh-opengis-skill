@@ -8,6 +8,8 @@ export interface OpenGisSelectedPlan {
 	label: string;
 	skill: string;
 	mode: string;
+	/** Covering runtime line (e.g. qgis-ltr) or null for the index skill. */
+	runtime: string | null;
 	binaries: Record<string, string>;
 	env: Record<string, string>;
 	usage: string;
@@ -20,6 +22,11 @@ export interface OpenGisMissingItem {
 	library: string;
 	label: string;
 	kind: string;
+	runtime: string | null;
+	runtimeLabel: string | null;
+	/** Suggested config key, e.g. runtimes.osgeo4w (null when no runtime covers the library). */
+	runtimeEntry: string | null;
+	runtimeAlternates: string[];
 	binaries: string[];
 	pythonModules: string[];
 	nodeModules: string[];

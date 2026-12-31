@@ -45,12 +45,22 @@ export function renderHuman(report) {
 		const discovery = report.discovery;
 		lines.push("  工具发现：" + (discovery.checkedAt === null ? "未执行" : "已发现 " + discovery.available + " 个工具/运行时（自动发现：" + (discovery.auto ? "开" : "关") + "）"));
 	}
+	if (report.runtimes !== undefined && report.runtimes !== null) {
+		const entries = Object.entries(report.runtimes);
+		const found = entries.filter(([, runtime]) => runtime.found === true);
+		const missing = entries.filter(([, runtime]) => runtime.found !== true).map(([id]) => id);
+		if (found.length > 0) {
+			lines.push("  可用运行时/套装：" + found.map(([id, runtime]) => id + "(" + runtime.source + (runtime.path ? "，" + runtime.path : "") + (runtime.version ? "，v" + runtime.version : "") + ")").join("、"));
+		}
+		if (missing.length > 0) lines.push("  未发现运行时/套装：" + missing.join("、"));
+	}
 	if (report.tools !== undefined && report.tools !== null) {
 		const found = Object.entries(report.tools).filter(([, tool]) => tool.found === true);
 		if (found.length > 0) lines.push("  可用工具：" + found.map(([id, tool]) => id + "(" + tool.source + (tool.root === null ? "" : "，" + tool.root) + ")").join("、"));
 	}
 	if (report.preferences !== undefined && report.preferences !== null) {
-		lines.push("  确认偏好：" + (report.preferences.file === null ? "未定位" : report.preferences.file) + "（已记住 " + report.preferences.count + " 个工具）");
+		const runtimeCount = report.preferences.runtimeCount ?? Object.keys(report.preferences.runtimes ?? {}).length;
+		lines.push("  确认偏好：" + (report.preferences.file === null ? "未定位" : report.preferences.file) + "（已记住 " + report.preferences.count + " 项：运行时 " + runtimeCount + "、工具 " + (report.preferences.count - runtimeCount) + "）");
 	}
 	return lines.join("\n");
 }

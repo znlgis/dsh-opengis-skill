@@ -30,8 +30,9 @@ DeepSeek Harness 的 **OpenGIS 技能包插件**：把 [opengis-skills](https://
 
 - **覆盖 GIS 全链路（45 个技能）**：GDAL、GDAL API、QGIS（qgis_process / PyQGIS / QGIS Server）、GeoServer（含 REST API 与 Cloud）、GeoNode、MapServer、PostGIS、DuckDB Spatial、SpatiaLite、PROJ、ProjNet4GeoAPI、PDAL、GRASS GIS、WhiteboxTools、JTS、NetTopologySuite、Esri Geometry API（Java/.NET）、GEOS、Shapely、GeoPandas、GeoPipeAgent、OpenGisDAF、CesiumJS、OpenLayers、Leaflet、BruTile、Mapbox GL JS、MapLibre GL JS、MapLibre Native、deck.gl、Kepler.gl、GeoLibre、OpenDroneMap、STAC/COG/TiTiler、SharpMap、Mapsui、GeoTools、OpenGIS Utils（Java/.NET），以及 `opengis-all` 全流程索引。
 - **按需加载**：注册的是 skill provider（`ctx.skills.registerProvider`），发现阶段只读 frontmatter；正文每次加载时读取，参考资料（`reference/*.md`）通过技能目录（resource base）相对解析。
-- **零运行时依赖**：只用 Node 内置模块，不 import DSH 内部包；全部资产、适配文件与 v0.7.0 新模块随 npm 包分发，整个包解包后约 1.6 MB（技能资产约 910 kB），npm tarball 约 577 kB（165 个文件）。
-- **原生设置面板（v0.8.0）**：bundle 同时导出浏览器端模块 `./client`（`dsh.client` 声明 `platform: "web"`），在 DSH Web 的 **Plugins → OpenGIS 技能包**详情页注册 `plugins.bundle.config` 槽位，提供一个聚焦本项目配置的五页签面板：技能目录（场景/分组/显式技能/排除）、发现策略与偏好（自动发现开关、额外搜索路径、探测超时、缓存 TTL、偏好库顺序、记住开关）、按库指定路径（root / binaries / env）、本机工具状态（已发现/缺失、来源、根目录、可执行文件版本、已检查位置）与已记住的偏好（查看/移除/清空）。Host 侧 `lib/panel.js` 通过 `webServer` 注册同源前缀路由 `/opengis-skill/*`（`auth: "required"`），保存配置走 DSH 的 `configEditor.edit()` 写回 profile 并沿用普通字段的重新加载生命周期；`opengis_decide`、守卫与面板共享同一运行时，面板里的“重新探测工具”立即反映到工具结果。无 `webServer` 的宿主（无头、旧版）不注册路由，行为不变；不依赖构建工具，React 取自宿主共享模块表。
+- **零运行时依赖**：只用 Node 内置模块，不 import DSH 内部包；全部资产、适配文件与 v0.9.0 的运行时模块随 npm 包分发，整个包解包后约 2.7 MB（技能资产约 910 kB），npm tarball 约 633 kB（170 个文件）。
+- **按运行时简化配置（v0.9.0）**：45 个技能不需要 45 个路径——同语言/同套装只配一次。`runtimes` 字段把可配置项收敛为 11 个：`python`、`java`、`dotnet`、`docker`、`node`（工作区目录）、`osgeo4w`、`qgis`（正式版）、`qgis-ltr`（LTS）、`whitebox`、`duckdb`、`opengis-daf`；一个 Python 解释器覆盖 5 个 Python 包技能，一个 JDK 覆盖 4 个 Java 技能，一个 .NET 覆盖 7 个 .NET 技能，一个 OSGeo4W 根目录覆盖 GDAL/PROJ/GRASS/PDAL/GEOS/SpatiaLite/MapServer，一个 QGIS 根目录覆盖 `qgis_process`/`qgis_mapserv.fcgi`/PyQGIS（正式版与 LTS 两条线任选其一或都装），Node 类 8 个技能无需配可执行文件只需项目 `node_modules`，Docker 配一次 CLI 并只显示 6 个服务镜像状态。`tools` 保留为高级的按库覆盖。
+- **原生设置面板（v0.9.0 改版，v0.8.0 引入）**：bundle 同时导出浏览器端模块 `./client`（`dsh.client` 声明 `platform: "web"`），在 DSH Web 的 **Plugins → OpenGIS 技能包**详情页注册 `plugins.bundle.config` 槽位，提供五个页签：**运行时与工具**（默认；运行时/套装的检测状态、实际路径、版本、覆盖技能数、路径与 env 输入、清除；底部折叠“高级：按库覆盖”）、**技能目录**（场景/分组/显式技能/排除，发现策略/偏好顺序/超时/TTL/记住开关收进“高级：发现策略与偏好”折叠区）、**本机工具状态**（按类别分组：Java、.NET、Python、Node、OSGeo4W、QGIS、独立工具、容器与服务）、**服务与镜像**（Docker 与 6 个服务技能的镜像已存在/缺失/未探测，只显示不自动拉取）与**已记住的偏好**（按运行时与按库覆盖两组，可分别移除或清空）。Host 侧 `lib/panel.js` 通过 `webServer` 注册同源前缀路由 `/opengis-skill/*`（`auth: "required"`），保存配置走 DSH 的 `configEditor.edit()` 写回 profile 并沿用普通字段的重新加载生命周期；`opengis_decide`、守卫与面板共享同一运行时，面板里的“重新探测工具”立即反映到工具结果。无 `webServer` 的宿主（无头、旧版）不注册路由，行为不变；不依赖构建工具，React 取自宿主共享模块表。
 - **可同步上游**：`npm run sync` 从 opengis-skills 检出复制资产，记录上游 commit 与每个文件的 SHA-256 到 `upstream.json`，并重新生成本文下方技能清单。
 - **可启停**：单包同时是 bundle 与插件（`dsh.bundle.patch` 插入自身行），在 Plugins 里启用/停用即可。
 - **分层适配 DSH**：`assets/` 保持上游逐字节快照（SHA-256 清单可校验），DSH 专属建议单独放在 `adaptations/`：`common.md` 是通用执行约定（技能加载与索引型入口、引用分段读取、长任务与后台作业、Windows 改写、随包运行时没有 GIS 绑定、先探测再执行、多步编排、可选插件能力、GUI 验证边界、产物验证、`present` 交付、`ask_user_question` 确认、沙箱与审批、外部资料、失败定位）。命令执行分工与输出截断说明直接指向宿主工具描述，不在这里重述。`<skill>.md` 是该技能的执行建议（按需读哪个 reference、命令跑在哪、先探测什么版本、产物怎么验证、哪些操作要先确认）。加载技能时由 provider 把两段拼到正文之后，技能正文保持原样。
@@ -153,7 +154,7 @@ dsh plugin --profile <profile> remove @dsh-gis/dsh-opengis-skill
   - `opendronemap` — 无人机影像摄影测量（正射/DSM/点云/3D Tiles）；`stac-cog-titiler` — 影像云原生链路（STAC + COG + TiTiler）。
 - 加载结果会给出该技能的 **Base directory**；正文中的 `reference/*.md` 与 `../<其他技能>/SKILL.md` 相对链接都据此解析。因为全部技能资产随同一个包一起分发，跨技能链接不需要额外安装或配置。
 - **GIS 实操走 `opengis_decide`**（宿主提供 `tools` 时自动注册，无需额外安装）：模型先调用 `opengis_decide({ task: "把这个 Shapefile 转成 GeoPackage" })`，按返回的已确认方案（绝对路径、env、用法）执行；指定库与用法（如“用 `gdalwarp -t_srs EPSG:3857` 重投影”）时直通；只读查看本机工具用 `opengis_decide({ inspect: true })`；没有该工具的旧宿主退回按技能目录与 `adaptations/common.md` 的退回说明执行。
-- **在 DSH 界面里配置**（v0.8.0）：打开 **Plugins → 已安装 → OpenGIS 技能包 → 设置**，面板分五个页签——技能目录、发现策略与偏好、按库指定路径、本机工具状态、已记住的偏好。“保存配置”通过 `configEditor.edit()` 写回当前 profile 并触发插件重新加载；“重新探测工具”强制刷新发现缓存；偏好页可移除单个已记住的库或全部清空。宿主没有 `webServer`/`configEditor` 时页面只读展示状态并说明原因，仍可用下方 `cordis.patch.yml` 配置。
+- **在 DSH 界面里配置**（v0.9.0）：打开 **Plugins → 已安装 → OpenGIS 技能包 → 设置**，默认进入“运行时与工具”：每个运行时/套装一行，直接填路径（或 Node 工作区目录、或环境变量）后“保存配置”即可，同语言/同套装所有技能立即生效；底部折叠区仍可按库覆盖。其余页签为技能目录（发现策略在“高级”折叠区）、本机工具状态（按类别分组）、服务与镜像（只读状态）与已记住的偏好。“保存配置”通过 `configEditor.edit()` 写回当前 profile 并触发插件重新加载；“重新探测工具”强制刷新发现缓存；偏好页可移除单个运行时/库或全部清空。宿主没有 `webServer`/`configEditor` 时页面只读展示状态并说明原因，仍可用下方 `cordis.patch.yml` 配置。
 
 ## 配置（裁剪目录与工具路径）
 
@@ -200,9 +201,9 @@ dsh plugin --profile <profile> remove @dsh-gis/dsh-opengis-skill
 3. **顺序不变**：过滤后仍按技能名字典序排列，与上游目录一致。
 4. **只影响发现**：裁剪只改变候选列表；被裁掉的技能无法通过 `skill` 加载（provider 会报未知技能），文件仍在包内，改配置即可恢复。
 
-### v0.7.0 新增字段：工具路径、发现策略与偏好
+### 运行时、套装与工具路径（v0.9.0）
 
-原有四个字段语义不变；新增四个可选字段全部由 `lib/config.js` 在插件加载时校验（未知工具标识、未知字段或错误类型直接报错；配置了但本机不存在的路径不会让插件加载失败，`opengis_decide` 与 `diagnose()` 会把它标为缺失并列出已检查位置）：
+原有四个目录字段语义不变；其余可选字段全部由 `lib/config.js` 在插件加载时校验（未知运行时/工具标识、未知字段或错误类型直接报错；配置了但本机不存在的路径不会让插件加载失败，`opengis_decide` 与 `diagnose()` 会把它标为缺失并列出已检查位置）：
 
 ```yaml
 - insert:
@@ -210,17 +211,21 @@ dsh plugin --profile <profile> remove @dsh-gis/dsh-opengis-skill
       name: '@dsh-gis/dsh-opengis-skill'
       config:
         scenario: web
-        tools:
+        runtimes:
+          python: 'C:\OSGeo4W\apps\Python312\python.exe'
+          java: 'C:\Program Files\Eclipse Adoptium\jdk-25\bin\java.exe'
+          dotnet: 'C:\Program Files\dotnet\dotnet.exe'
+          docker: 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
+          node:
+            path: 'D:\self\code\my-web-gis'   # 可选：Node 依赖探测的工作区目录（留空用当前工作目录）
+          osgeo4w: 'C:\OSGeo4W'
+          qgis: 'C:\Program Files\QGIS 4.2.3'          # 正式版
+          qgis-ltr: 'C:\Program Files\QGIS 3.44.15'    # LTS（可只配其一）
+        tools:                                   # 可选的高级按库覆盖（优先级最高）
           gdal:
-            root: 'C:\OSGeo4W'
-            binaries:
-              gdalinfo: 'C:\OSGeo4W\bin\gdalinfo.exe'
-              ogr2ogr: 'C:\OSGeo4W\bin\ogr2ogr.exe'
-              gdalwarp: 'C:\OSGeo4W\bin\gdalwarp.exe'
+            root: 'D:\MyGDAL'
             env:
-              GDAL_DATA: 'C:\OSGeo4W\share\gdal'
-          qgis:
-            root: 'C:\Program Files\QGIS 3.44.15'
+              GDAL_DATA: 'D:\MyGDAL\share\gdal'
         discovery:
           auto: true
           extraPaths: ['C:\OSGeo4W\bin']
@@ -233,7 +238,8 @@ dsh plugin --profile <profile> remove @dsh-gis/dsh-opengis-skill
 
 | 字段 | 类型 | 行为 |
 | --- | --- | --- |
-| `tools` | `object` | 按库标识（或其别名/技能名，归一化为规范 id；另接受伪工具 `docker`）配置 `root` / `binaries`（可执行文件名 → 绝对路径）/ `env`（仅注入该工具探测子进程，不写全局环境；凭据类变量会被拒绝）。未知工具报错。 |
+| `runtimes` | `object` | 首选配置：键为运行时/套装 id 或别名（`py`、`jdk`、`dotnet-sdk`、`osgeo`、`qgis-lts`/`qgis-ltr`、`wbt`、`daf` 等，归一化为规范 id），值为路径字符串或 `{ path, env }`（`root` 是 `path` 同义词）。`path` 可以是安装根目录、bin 目录或可执行文件；`node` 的 `path` 是工作区目录；`env` 仅注入该运行时探测子进程。未知运行时/字段报错。 |
+| `tools` | `object` | 高级按库覆盖：按库标识（或其别名/技能名，归一化为规范 id；另接受伪工具 `docker`）配置 `root` / `binaries`（可执行文件名 → 绝对路径）/ `env`。优先级高于 `runtimes`。未知工具报错。 |
 | `discovery.auto` | `boolean` | 是否执行 PATH / 常见目录 / Python / Node / Docker 自动发现（默认 `true`）；显式配置与已记住的偏好始终生效。 |
 | `discovery.extraPaths` | `string[]` | 追加搜索目录；在其中命中的结果来源记为 `config`。 |
 | `discovery.probeTimeoutMs` | `integer` | 单个 `--version`/import 探测的超时（默认 3000）。 |
@@ -241,7 +247,40 @@ dsh plugin --profile <profile> remove @dsh-gis/dsh-opengis-skill
 | `prefer` | `string[]` | 偏好库顺序；G1 自主选型同分时按此排序。未知库报错。 |
 | `remember.enabled` | `boolean` | 为 `false` 时确认卡片不再询问是否记住（默认 `true`）。 |
 
-偏好文件落点为 `$DSH_HOME/plugin-data/opengis-skill/preferences.json`（`DSH_HOME` 优先，缺省 `~/.dsh`），只有用户在确认卡片第二问明确选择“记住”时才原子写入；文件格式 `{ "schemaVersion": 1, "tools": { "<id>": { "root", "binaries", "env" } }, "updatedAt", "source": "confirmed" }`；损坏文件忽略并备份为 `.bak`；不可写时退化为仅内存；不存密码/token，不写 profile、不改 PATH 或系统环境。静态配置 > 确认偏好 > PATH > 常见目录 > Python/Node 绑定。
+**45 个技能与 11 个运行时的对应关系**：
+
+| 类别 | 技能数 | 技能 | 需要配置的运行时 |
+| --- | --- | --- | --- |
+| 索引（无需本机工具） | 1 | `opengis-all` | 无 |
+| Java 运行时 | 4 | `geotools`、`jts`、`geometry-api-java`、`opengis-utils-for-java` | `runtimes.java`（一个 JDK/JRE 路径；Maven 依赖由项目管） |
+| .NET 运行时 | 7 | `projnet4geoapi`、`nettopologysuite`、`geometry-api-net`、`opengis-utils-for-net`、`mapsui`、`sharpmap`、`brutile` | `runtimes.dotnet`（一个 .NET SDK/Runtime 的 `dotnet`；NuGet 依赖由项目管） |
+| Python 包 | 5 | `shapely`、`geopandas`、`geopipe-agent`、`stac-cog-titiler`、`geolibre` | `runtimes.python`（一个解释器；包由 pip/conda/OSGeo4W 安装） |
+| Node / 前端 | 8 | `openlayers`、`leaflet`、`maplibre-gl-js`、`maplibre-native`、`mapbox-gl-js`、`cesiumjs`、`deck-gl`、`kepler-gl` | 不需要路径；依赖装进项目 `node_modules`，可选 `runtimes.node.path` 指定工作区目录 |
+| OSGeo4W 套装 | 7 | `gdal`（含 `gdal-api` 技能）、`proj`、`grass-gis`、`pdal`、`geos`、`spatialite`、`mapserver` | `runtimes.osgeo4w`（一个安装根目录；自动派生 `GDAL_DATA`/`PROJ_LIB` 与 `bin`） |
+| QGIS 套装 | 3 | `qgis-process`、`pyqgis`、`qgis-server` | `runtimes.qgis`（正式版）和/或 `runtimes.qgis-ltr`（LTS）；任一条可用即可 |
+| 独立工具 | 3 | `whitebox-tools`、`duckdb-spatial`、`opengis-daf` | `runtimes.whitebox`、`runtimes.duckdb`、`runtimes.opengis-daf`（各自可执行文件或安装根） |
+| 容器 / 服务 | 6 | `postgis`、`geoserver`、`geoserver-rest-api`、`geoserver-cloud`、`geonode`、`opendronemap` | `runtimes.docker`（Docker CLI 一次即可；镜像只显示状态，不自动拉取） |
+
+合计 1 + 4 + 7 + 5 + 8 + 7 + 3 + 3 + 6 = 45。优先级：**`tools.<库>`（高级覆盖）> `runtimes.<运行时/套装>` > 已记住偏好 > PATH / 常见目录 > Python/Node 绑定**；`discovery.auto: false` 时只保留显式配置与已记住偏好。
+
+**QGIS 正式版与 LTS**：`qgis` 与 `qgis-ltr` 是同属 `qgis` 库的两条运行时线，`runtimes.qgis` 可指向独立安装包目录（如 `C:\Program Files\QGIS 4.2.3` 或 `C:\Program Files\QGIS 3.44.15`）或 OSGeo4W 的 `apps/qgis` 前缀；`runtimes.qgis-ltr` 对应 LTS（如 `C:\Program Files\QGIS 3.44.15\bin\qgis_process-qgis-ltr.bat` 所在目录或 OSGeo4W 的 `C:\OSGeo4W\apps\qgis-ltr`）。只配其中一条即可覆盖 `qgis-process`/`pyqgis`/`qgis-server` 三个技能；两条都配时按优先级选用，显式配置的路径不做重分类，自动发现时 `Program Files/QGIS 3.x` 归 LTS、`4.x` 归正式版，OSGeo4W 的 `apps/qgis-ltr` 归 LTS、`apps/qgis` 归正式版。QGIS 运行时会自动派生 `QGIS_PREFIX_PATH`、`PYTHONPATH`、`QT_PLUGIN_PATH`、`GDAL_DATA`/`PROJ_LIB`/`PROJ_DATA` 与自包含 `PATH`，选择真实的 `qgis_process.exe`（Windows 上必要时回退到 `qgis_process-qgis-ltr.bat`/`qgis_process-qgis.bat` 包装器）；OSGeo4W 根目录下会识别 `bin/grass86.bat` 等版本化 GRASS 包装器。
+
+偏好文件落点为 `$DSH_HOME/plugin-data/opengis-skill/preferences.json`（`DSH_HOME` 优先，缺省 `~/.dsh`），只有用户在确认卡片选择“记住”或填写路径时才原子写入；**v0.9.0 起格式为 `schemaVersion: 2`**：
+
+```json
+{
+  "schemaVersion": 2,
+  "tools": { "gdal": { "root": "D:/MyGDAL" } },
+  "runtimes": {
+    "python": { "path": "C:/OSGeo4W/apps/Python312/python.exe" },
+    "qgis-ltr": { "path": "C:/Program Files/QGIS 3.44.15" }
+  },
+  "updatedAt": "2026-12-31T00:00:00.000Z",
+  "source": "confirmed"
+}
+```
+
+`runtimes` 按运行时记住路径（同类技能下次直接可用），`tools` 保留高级按库覆盖；旧的 v1 文件不再读取，损坏或不支持的文件忽略并备份为 `.bak`；不可写时退化为仅内存；只保存路径与通过 `sanitizeEnv` 的环境变量（不存密码/token，派生环境不固化到文件），不写 profile、不改 PATH 或系统环境。`remember.enabled: false` 时填写路径只写入当前会话内存、不落盘。
 
 ### 原生设置面板与 HTTP 接口（v0.8.0）
 
@@ -251,8 +290,8 @@ dsh plugin --profile <profile> remove @dsh-gis/dsh-opengis-skill
 | --- | --- |
 | `GET /opengis-skill/state` | 只读快照：技能目录配置与可见数、归一化配置、发现结果与来源统计、已记住偏好（只读读取，不备份/不改写文件）、是否可编辑；偏好文件缺失/损坏会如实报告。 |
 | `POST /opengis-skill/refresh` | 清空发现缓存并重新探测（默认 3 秒超时/工具），返回更新后的状态。 |
-| `POST /opengis-skill/config` | 请求体 `{ "patch": { ... } }`；仅接受 `scenario/groups/skills/exclude/tools/discovery/prefer/remember`，先经 `normalizeConfig()` 校验并拒绝疑似凭据的环境变量，再调用 `configEditor.edit(entry, current => next)` 写回并等待宿主重载。`null` 表示删除该字段恢复默认。缺少 `configEditor` 或插件入口时返回 `CONFIG_UNAVAILABLE`。 |
-| `POST /opengis-skill/preferences` | 请求体 `{ "action": "remove", "library": "gdal" }` 或 `{ "action": "clear" }`，通过插件自有偏好存储移除/清空并失效发现缓存，返回 `persisted` 与最新状态。 |
+| `POST /opengis-skill/config` | 请求体 `{ "patch": { ... } }`；仅接受 `scenario/groups/skills/exclude/runtimes/tools/discovery/prefer/remember`，先经 `normalizeConfig()` 校验并拒绝 `runtimes.*.env` 与 `tools.*.env` 中疑似凭据的环境变量，再调用 `configEditor.edit(entry, current => next)` 写回并等待宿主重载。`null` 表示删除该字段恢复默认；空的运行时/库条目自动丢弃。缺少 `configEditor` 或插件入口时返回 `CONFIG_UNAVAILABLE`。 |
+| `POST /opengis-skill/preferences` | 请求体 `{ "action": "remove", "runtime": "python" }`、`{ "action": "remove", "library": "gdal" }`（`library` 也接受运行时 id/别名）或 `{ "action": "clear" }`，通过插件自有偏好存储移除/清空并失效发现缓存，返回 `persisted`、`removed`、`id` 与最新状态。 |
 
 ```bash
 # 只读查看面板数据（与界面同一接口）

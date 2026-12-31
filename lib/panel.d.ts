@@ -20,14 +20,15 @@ export interface OpenGisPanelRuntime {
 	configError?: string | null;
 	visibleSkills?: string[];
 	discovery?: {
-		discover(request?: { refresh?: boolean }): { snapshot?: { checkedAt?: string; tools?: Record<string, unknown> } };
+		discover(request?: { refresh?: boolean }): { snapshot?: { checkedAt?: string; tools?: Record<string, unknown>; runtimes?: Record<string, unknown> } };
 		invalidate?(): void;
 	};
 	prefs?: {
 		file?: string;
-		read(): { tools?: Record<string, unknown> };
+		read(): { tools?: Record<string, unknown>; runtimes?: Record<string, unknown> };
 		clear?(): { persisted?: boolean; error?: string | null };
 		saveTools?(tools: Record<string, unknown>): { persisted?: boolean; error?: string | null };
+		saveRuntimes?(runtimes: Record<string, unknown>): { persisted?: boolean; error?: string | null };
 	};
 }
 
@@ -36,13 +37,37 @@ export interface OpenGisConfigEditor {
 	edit(entry: unknown, change: (current: unknown, inherited: unknown) => unknown): Promise<void> | void;
 }
 
+/** One runtime/bundle entry in the panel state (always one row per RUNTIME_IDS entry). */
+export interface OpenGisPanelRuntimeEntry {
+	id: string;
+	label: string;
+	kind: string;
+	category: string;
+	found: boolean;
+	source: string;
+	path: string | null;
+	executable: string | null;
+	root: string | null;
+	prefix: string | null;
+	workdir: string | null;
+	version: string | null;
+	libraries: string[];
+	covers: string[];
+	skills: number;
+	checked: string[];
+	error: string | null;
+	configured: { path?: string; env?: Record<string, string> } | null;
+}
+
 /** One tool entry in the panel state, with found tools sorted first. */
 export interface OpenGisPanelTool {
 	id: string;
 	label: string;
+	runtime: string | null;
 	found: boolean;
 	source: string;
 	root: string | null;
+	executable: string | null;
 	binaries: Record<string, { path: string; version: string | null }>;
 	python: unknown;
 	node: unknown;
@@ -50,6 +75,29 @@ export interface OpenGisPanelTool {
 	env: Record<string, string>;
 	checked: string[];
 	error: string | null;
+	skills: number;
+}
+
+/** One category group in the grouped status view. */
+export interface OpenGisPanelCategory {
+	id: string;
+	label: string;
+	description: string;
+	runtimes: OpenGisPanelRuntimeEntry[];
+	libraries: OpenGisPanelTool[];
+	skills: number;
+	found: boolean;
+}
+
+/** One service row in the services & images view (status only; never pulled). */
+export interface OpenGisPanelService {
+	skill: string;
+	library: string;
+	label: string;
+	images: { image: string; present: boolean; id: string | null }[];
+	shared: string[];
+	found: boolean;
+	source: string;
 }
 
 /** JSON-serializable state returned by GET /opengis-skill/state. */
@@ -61,13 +109,18 @@ export interface OpenGisPanelState {
 		scenarios: string[];
 		groups: string[];
 		groupDescriptions: Record<string, string>;
-		libraries: { id: string; label: string }[];
+		libraries: { id: string; label: string; runtime: string | null }[];
+		runtimes: { id: string; label: string; kind: string; category: string; skills: number; libraries: string[] }[];
+		categories: { id: string; label: string }[];
 		skills: string[];
 	};
-	config: { tools: Record<string, unknown>; discovery: Record<string, unknown>; prefer: string[]; remember: Record<string, unknown>; error: string | null };
-	discovery: { checkedAt: string | null; auto: boolean; extraPaths: string[]; probeTimeoutMs: number | null; cacheTtlMs: number | null; available: number; sources: Record<string, number> };
+	config: { runtimes: Record<string, unknown>; tools: Record<string, unknown>; discovery: Record<string, unknown>; prefer: string[]; remember: Record<string, unknown>; error: string | null };
+	discovery: { checkedAt: string | null; auto: boolean; extraPaths: string[]; probeTimeoutMs: number | null; cacheTtlMs: number | null; available: number; runtimesAvailable: number; sources: Record<string, number>; runtimeSources: Record<string, number> };
+	runtimes: OpenGisPanelRuntimeEntry[];
+	categories: OpenGisPanelCategory[];
+	services: { docker: OpenGisPanelRuntimeEntry | null; services: OpenGisPanelService[] };
 	tools: OpenGisPanelTool[];
-	preferences: { file: string | null; exists: boolean; error: string | null; tools: Record<string, unknown>; count: number };
+	preferences: { file: string | null; exists: boolean; error: string | null; runtimes: Record<string, unknown>; tools: Record<string, unknown>; count: number; runtimeCount: number; toolCount: number };
 	editable: { config: boolean; preferences: boolean; reason: string | null };
 }
 

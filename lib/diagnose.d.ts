@@ -41,9 +41,11 @@ export interface OpenGisDiagnosis {
 	healthy: boolean;
 	problems: string[];
 	tools: Record<string, unknown>;
+	/** Compact runtime/bundle summary keyed by runtime id (11 entries when discovery ran). */
+	runtimes: Record<string, unknown>;
 	discovery: Record<string, unknown>;
 	config: Record<string, unknown>;
-	preferences: { file: string | null; exists: boolean; error: string | null; tools: Record<string, unknown>; count: number };
+	preferences: { file: string | null; exists: boolean; error: string | null; tools: Record<string, unknown>; runtimes: Record<string, unknown>; count: number; runtimeCount: number; toolCount: number };
 	recipes: { skills: number; problems: string[] };
 	environment: Record<string, unknown>;
 }

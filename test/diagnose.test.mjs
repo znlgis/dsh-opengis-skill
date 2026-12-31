@@ -565,7 +565,7 @@ test("diagnose() reports tool discovery, normalized config and preferences read-
 	const dataRoot = join(fixture.directory, "dsh");
 	const prefsFile = join(dataRoot, "plugin-data", "opengis-skill", "preferences.json");
 	mkdirSync(dirname(prefsFile), { recursive: true });
-	writeFileSync(prefsFile, JSON.stringify({ schemaVersion: 1, tools: { gdal: { root: "C:/OSGeo4W" } }, updatedAt: "2026-01-01T00:00:00.000Z", source: "confirmed" }), "utf8");
+	writeFileSync(prefsFile, JSON.stringify({ schemaVersion: 2, tools: { gdal: { root: "C:/OSGeo4W" } }, runtimes: { python: { path: "C:/Python/python.exe" }, qgis: { path: "C:/QGIS" } }, updatedAt: "2026-01-01T00:00:00.000Z", source: "confirmed" }), "utf8");
 	const base = { assetRoot: fixture.assets, adaptationRoot: fixture.adaptations, manifestFile: fixture.manifestFile, packageFile: join(fixture.directory, "package.json") };
 	const report = diagnose({
 		...base,
@@ -594,7 +594,15 @@ test("diagnose() reports tool discovery, normalized config and preferences read-
 	assert.equal(report.preferences.exists, true);
 	assert.equal(report.preferences.error, null);
 	assert.equal(report.preferences.tools.gdal.root, "C:/OSGeo4W");
-	assert.equal(report.preferences.count, 1);
+	assert.equal(report.preferences.count, 3);
+	assert.equal(report.preferences.runtimeCount, 2);
+	assert.equal(report.preferences.toolCount, 1);
+	assert.deepEqual(report.preferences.runtimes, { python: { path: "C:/Python/python.exe" }, qgis: { path: "C:/QGIS" } });
+	assert.equal(report.config.runtimes !== undefined, true);
+	assert.equal(Object.keys(report.runtimes).length, 11, "every runtime/bundle has a summary row even when not detected");
+	assert.equal(report.runtimes.python.found, false);
+	assert.equal(report.runtimes["qgis-ltr"].found, false);
+	assert.equal(report.discovery.runtimesAvailable, 0, "auto=false leaves runtime auto-discovery off too");
 	assert.deepEqual(report.recipes, { skills: 2, problems: [] }, "a partial fixture catalog does not report whole-table drift");
 	// The diagnostic must not rewrite, move or back up the preferences file.
 	const before = readFileSync(prefsFile, "utf8");
@@ -623,6 +631,7 @@ test("diagnose() reports tool discovery, normalized config and preferences read-
 	// the toolkit fields still fall back to defaults.
 	assert.ok(invalid.problems.some((problem) => problem.includes("plugin config")));
 	assert.equal(Object.keys(invalid.tools).length, 41);
+	assert.equal(typeof invalid.runtimes, "object");
 	assert.equal(invalid.healthy, false, "the trimmed fixture's upstream.json still lists the other 43 skills");
 	void before;
 });
@@ -641,8 +650,10 @@ test("diagnose() honours an injected discovery snapshot and discover:false", (t)
 	assert.deepEqual(injected.discovery.sources, { config: 1 });
 	const skipped = diagnoseFixture(fixture, { discover: false });
 	assert.deepEqual(skipped.tools, {});
+	assert.deepEqual(skipped.runtimes, {});
 	assert.equal(skipped.discovery.checkedAt, null);
 	assert.equal(skipped.discovery.available, 0);
+	assert.equal(skipped.discovery.runtimesAvailable, 0);
 	assert.deepEqual(skipped.environment, {});
 	// The discovery cache is keyed by environment/config identity, not just by time.
 	const a = diagnoseFixture(fixture, { environment: { PATH: "/a" }, platform: "linux", home: fixture.directory, auto: false, now: () => 1000 });

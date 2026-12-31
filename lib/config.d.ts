@@ -6,6 +6,12 @@ export declare const CONFIG_FIELDS: readonly string[];
 export declare const EXTRA_TOOL_IDS: readonly string[];
 export declare const DEFAULT_DISCOVERY: Readonly<{ auto: boolean; extraPaths: readonly string[]; probeTimeoutMs: number; cacheTtlMs: number }>;
 export declare const DEFAULT_REMEMBER: Readonly<{ enabled: boolean }>;
+/** One runtime/bundle entry: path (or its synonym root) and optional probe-only env. */
+export interface OpenGisRuntimeConfig {
+	path?: string;
+	root?: string;
+	env?: Record<string, string>;
+}
 /** One tool's explicit config: root directory, executable paths and env. */
 export interface OpenGisToolConfig {
 	root?: string;
@@ -19,14 +25,16 @@ export interface OpenGisDiscoveryConfig {
 	probeTimeoutMs: number;
 	cacheTtlMs: number;
 }
-/** Normalized v0.7.0 config plus the optional catalog selection. */
+/** Normalized v0.9.0 config plus the optional catalog selection. */
 export interface OpenGisNormalizedConfig {
 	selection?: { groups: string[]; only: string[]; exclude: string[]; scenario: string | null };
+	runtimes: Record<string, OpenGisRuntimeConfig>;
 	tools: Record<string, OpenGisToolConfig>;
 	discovery: OpenGisDiscoveryConfig;
 	prefer: string[];
 	remember: { enabled: boolean };
 }
+export declare function normalizeRuntimes(raw: unknown): Record<string, OpenGisRuntimeConfig>;
 export declare function normalizeTools(raw: unknown): Record<string, OpenGisToolConfig>;
 export declare function normalizeDiscovery(raw: unknown): OpenGisDiscoveryConfig;
 export declare function normalizePrefer(raw: unknown): string[];

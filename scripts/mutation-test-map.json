@@ -80,6 +80,9 @@
   "lib/config.js": [
     "test/config.test.mjs"
   ],
+  "lib/runtimes.js": [
+    "test/runtimes.test.mjs"
+  ],
   "lib/prefs.js": [
     "test/prefs.test.mjs"
   ],

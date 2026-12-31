@@ -14,6 +14,7 @@ import {
 	memoryStore,
 	normalizePrefsDocument,
 	preferencesPath,
+	rememberedRuntime,
 	rememberedTool,
 	resolveDshHome,
 	sanitizeEnv
@@ -33,7 +34,7 @@ test("preferences live under $DSH_HOME/plugin-data/opengis-skill", () => {
 	const path = preferencesPath({ environment: { DSH_HOME: "C:/dsh-home" } });
 	assert.equal(path, join("C:/dsh-home", "plugin-data", PREFS_PLUGIN_DIR, PREFS_FILE));
 	assert.equal(preferencesPath({ dataRoot: join("C:", "other") }), join(join("C:", "other"), "plugin-data", "opengis-skill", "preferences.json"));
-	assert.equal(PREFS_SCHEMA_VERSION, 1);
+	assert.equal(PREFS_SCHEMA_VERSION, 2);
 	assert.equal(PREFS_BACKUP_SUFFIX, ".bak");
 });
 
@@ -48,7 +49,7 @@ test("remembering writes atomically and reads back the normalized document", (t)
 	assert.deepEqual(result.rejected, []);
 	assert.ok(existsSync(store.file));
 	const doc = JSON.parse(readFileSync(store.file, "utf8"));
-	assert.equal(doc.schemaVersion, 1);
+	assert.equal(doc.schemaVersion, 2);
 	assert.equal(doc.source, "confirmed");
 	assert.equal(typeof doc.updatedAt, "string");
 	assert.ok(!Number.isNaN(Date.parse(doc.updatedAt)));
@@ -144,10 +145,12 @@ test("sensitive environment entries are rejected, never persisted", (t) => {
 test("preference documents normalize partially malformed shapes", () => {
 	assert.equal(normalizePrefsDocument(null), undefined);
 	assert.equal(normalizePrefsDocument([]), undefined);
-	assert.equal(normalizePrefsDocument({ schemaVersion: 2, tools: {} }), undefined);
+	assert.equal(normalizePrefsDocument({ schemaVersion: 1, tools: {} }), undefined);
+	assert.deepEqual(normalizePrefsDocument({ schemaVersion: 2, tools: {} }).runtimes, {});
+	assert.equal(normalizePrefsDocument({ schemaVersion: 99, tools: {} }), undefined);
 	assert.equal(normalizePrefsDocument({ schemaVersion: 1, tools: [] }), undefined);
 	const doc = normalizePrefsDocument({
-		schemaVersion: 1,
+		schemaVersion: 2,
 		updatedAt: 7,
 		tools: {
 			gdal: { root: "C:/OSGeo4W", binaries: { gdalinfo: "C:/a.exe", bad: 1 }, env: { GDAL_DATA: "C:/gdal", TOKEN: "x" } },
@@ -162,6 +165,78 @@ test("preference documents normalize partially malformed shapes", () => {
 	assert.equal(Object.hasOwn(doc.tools, "pdal"), false);
 	assert.equal(doc.updatedAt, new Date(0).toISOString());
 	assert.equal(doc.source, "confirmed");
+});
+
+test("schema v2 stores runtime entries, tools overrides and validates both", (t) => {
+	const directory = scratch(t);
+	const store = createPrefsStore({ dataRoot: directory });
+	assert.deepEqual(store.read().runtimes, {});
+	// Remembering Python once covers every Python skill via one runtime entry.
+	const result = store.rememberRuntime("python", { path: "C:/Python/python.exe", env: { PYTHONPATH: "C:/libs", MY_TOKEN: "secret" } });
+	assert.equal(result.persisted, true);
+	assert.deepEqual(result.rejected, ["MY_TOKEN"]);
+	assert.deepEqual(result.doc.runtimes.python, { path: "C:/Python/python.exe", env: { PYTHONPATH: "C:/libs" } });
+	const text = readFileSync(store.file, "utf8");
+	assert.equal(text.includes("secret"), false);
+	assert.equal(JSON.parse(text).schemaVersion, 2);
+	// Aliases resolve to the canonical runtime id and merge.
+	store.rememberRuntime("qgis-lts", { path: "C:/QGIS-LTR" });
+	assert.deepEqual(store.read().runtimes["qgis-ltr"], { path: "C:/QGIS-LTR" });
+	store.rememberRuntime("PY", { path: "D:/Python/python.exe" });
+	assert.equal(store.read().runtimes.python.path, "D:/Python/python.exe");
+	assert.equal(store.read().runtimes.python.env.PYTHONPATH, "C:/libs");
+	assert.deepEqual(rememberedRuntime(store, "python"), { path: "D:/Python/python.exe", env: { PYTHONPATH: "C:/libs" } });
+	assert.deepEqual(rememberedRuntime(store, "qgis_lts"), { path: "C:/QGIS-LTR" });
+	assert.equal(rememberedRuntime(store, "nope"), undefined);
+	assert.equal(rememberedRuntime(undefined, "python"), undefined);
+	assert.equal(store.rememberRuntime("", { path: "x" }).persisted, false);
+	assert.equal(store.rememberRuntime(null, { path: "x" }).persisted, false);
+	assert.equal(store.rememberRuntime("qgis", {}).persisted, true);
+	assert.equal(store.read().runtimes.qgis, undefined);
+	// Tools overrides and runtimes coexist without clobbering each other.
+	store.remember("gdal", { root: "C:/OSGeo4W" });
+	assert.deepEqual(store.read().tools.gdal, { root: "C:/OSGeo4W" });
+	assert.equal(store.read().runtimes.python.path, "D:/Python/python.exe");
+	assert.equal(store.saveRuntimes({ java: { path: "C:/JDK" } }).persisted, true);
+	assert.deepEqual(store.read().runtimes, { java: { path: "C:/JDK" } });
+	assert.deepEqual(store.read().tools.gdal, { root: "C:/OSGeo4W" });
+	assert.equal(store.saveTools({ gdal: { binaries: { gdalinfo: "C:/gdalinfo.exe" } } }).persisted, true);
+	assert.deepEqual(store.read().runtimes, { java: { path: "C:/JDK" } });
+	assert.equal(store.read().tools.gdal.binaries.gdalinfo, "C:/gdalinfo.exe");
+	assert.equal(store.saveRuntimes(undefined).persisted, true);
+	assert.deepEqual(store.read().runtimes, {});
+	assert.equal(store.saveTools(undefined).persisted, true);
+	assert.deepEqual(store.read().tools, {});
+	// clear empties both maps, and the normalizer tolerates runtimes-only documents.
+	store.rememberRuntime("java", { path: "C:/JDK" });
+	store.clear();
+	assert.deepEqual(store.read().runtimes, {});
+	assert.deepEqual(store.read().tools, {});
+	const runtimesOnly = normalizePrefsDocument({ schemaVersion: 2, runtimes: { python: { root: "C:/py" }, nope: { path: "C:/x" }, qgis: { path: "" }, dotnet: { path: 42, env: { DOTNET_ROOT: "C:/dotnet", TOKEN: "x" } } } });
+	assert.deepEqual(runtimesOnly.runtimes, { python: { path: "C:/py" }, dotnet: { env: { DOTNET_ROOT: "C:/dotnet" } } });
+	assert.deepEqual(runtimesOnly.tools, {});
+	assert.equal(normalizePrefsDocument({ schemaVersion: 2, runtimes: [] }), undefined);
+	assert.equal(normalizePrefsDocument({ schemaVersion: 2, tools: [], runtimes: {} }), undefined);
+	const both = normalizePrefsDocument({ schemaVersion: 2, tools: { gdal: { root: "C:/g" } }, runtimes: { java: { path: "C:/jdk" } } });
+	assert.deepEqual(both.tools, { gdal: { root: "C:/g" } });
+	assert.deepEqual(both.runtimes, { java: { path: "C:/jdk" } });
+});
+
+test("unwritable runtime remembering degrades to memory and sensitive env stays out", (t) => {
+	const directory = scratch(t);
+	const io = { writeFileSync() { throw Object.assign(new Error("denied"), { code: "EACCES" }); }, renameSync() {}, unlinkSync() {}, mkdirSync() {} };
+	const store = createPrefsStore({ dataRoot: join(directory, "ro"), io });
+	const result = store.rememberRuntime("java", { path: "C:/JDK/bin/java.exe", env: { JAVA_HOME: "C:/JDK", MY_SECRET: "hunter2" } });
+	assert.equal(result.persisted, false);
+	assert.match(result.error, /EACCES/u);
+	assert.deepEqual(result.rejected, ["MY_SECRET"]);
+	assert.equal(result.doc.runtimes.java.path, "C:/JDK/bin/java.exe");
+	assert.equal(JSON.stringify(result.doc).includes("hunter2"), false);
+	assert.equal(store.read().runtimes.java.path, "C:/JDK/bin/java.exe");
+	const memory = memoryStore({ memory: true });
+	assert.deepEqual(memory.read().runtimes, {});
+	assert.equal(memory.write({ schemaVersion: 2, tools: {}, runtimes: { python: { path: "C:/py" } } }).persisted, false);
+	assert.equal(memory.read().runtimes.python.path, "C:/py");
 });
 
 test("atomicWriteFile cleans up its temp file on failure", (t) => {
@@ -197,7 +272,7 @@ test("an unreadable preferences file degrades to empty without throwing", (t) =>
 	const directory = scratch(t);
 	mkdirSync(join(directory, "plugin-data", "opengis-skill"), { recursive: true });
 	const existing = createPrefsStore({ dataRoot: directory });
-	writeFileSync(existing.file, JSON.stringify({ schemaVersion: 1, tools: { gdal: { root: "C:/OSGeo4W" } } }), "utf8");
+	writeFileSync(existing.file, JSON.stringify({ schemaVersion: 2, tools: { gdal: { root: "C:/OSGeo4W" } } }), "utf8");
 	const store = createPrefsStore({ dataRoot: directory, io: { readFileSync() { throw Object.assign(new Error("denied"), { code: "EACCES" }); } } });
 	assert.deepEqual(store.read().tools, {});
 	assert.match(store.lastError, /EACCES/u);

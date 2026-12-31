@@ -137,28 +137,61 @@ async function settle() {
 
 const SAMPLE_STATE = {
 	ok: true,
-	plugin: { name: PACKAGE_NAME, version: "0.8.0", routePrefix: "/opengis-skill" },
+	plugin: { name: PACKAGE_NAME, version: "0.9.0", routePrefix: "/opengis-skill" },
 	catalog: { scenario: "web", groups: ["data"], skills: [], exclude: ["pdal"], total: 45, visible: 3 },
 	options: {
 		scenarios: ["web", "server", "data", "all"],
 		groups: ["desktop", "data", "web"],
 		groupDescriptions: { web: "Web" },
-		libraries: [{ id: "gdal", label: "GDAL/OGR" }, { id: "qgis", label: "QGIS" }, { id: "docker", label: "Docker" }],
-		skills: ["gdal", "qgis", "pdal"]
-	},
-	config: {
-		tools: { gdal: { root: "C:/OSGeo4W", binaries: { gdalinfo: "C:/OSGeo4W/bin/gdalinfo.exe" }, env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" } } },
+			libraries: [{ id: "gdal", label: "GDAL/OGR", runtime: "osgeo4w" }, { id: "qgis", label: "QGIS", runtime: "qgis" }, { id: "docker", label: "Docker", runtime: "docker" }],
+			runtimes: [
+				{ id: "python", label: "Python 解释器", kind: "language", skills: 5 },
+				{ id: "java", label: "Java 运行时（JDK/JRE）", kind: "language", skills: 4 },
+				{ id: "dotnet", label: ".NET 运行时/SDK", kind: "language", skills: 7 },
+				{ id: "docker", label: "Docker CLI", kind: "container", skills: 6 },
+				{ id: "node", label: "Node 依赖工作区", kind: "node", skills: 8 },
+				{ id: "osgeo4w", label: "OSGeo4W 安装根目录", kind: "bundle", skills: 8 },
+				{ id: "qgis", label: "QGIS（正式版）", kind: "bundle", skills: 3 },
+				{ id: "qgis-ltr", label: "QGIS LTS（长期支持版）", kind: "bundle", skills: 3 }
+			],
+			categories: [{ id: "bundle", label: "OSGeo4W 套装" }, { id: "qgis", label: "QGIS 套装" }, { id: "service", label: "容器与服务" }],
+			skills: ["gdal", "qgis", "pdal"]
+		},
+		config: {
+			runtimes: { osgeo4w: { path: "C:/OSGeo4W", env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" } }, "qgis-ltr": "C:/Program Files/QGIS 3.44.15", node: { path: "C:/ws" } },
+			tools: { gdal: { root: "C:/OSGeo4W", binaries: { gdalinfo: "C:/OSGeo4W/bin/gdalinfo.exe" }, env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" } } },
 		discovery: { auto: false, extraPaths: ["C:/extra"], probeTimeoutMs: 2000, cacheTtlMs: 60000 },
 		prefer: ["gdal"],
 		remember: { enabled: false },
 		error: null
 	},
-	discovery: { checkedAt: "2026-01-02T00:00:00.000Z", auto: false, extraPaths: ["C:/extra"], probeTimeoutMs: 2000, cacheTtlMs: 60000, available: 1, sources: { path: 1, missing: 2 } },
-	tools: [
-		{ id: "gdal", label: "GDAL/OGR", found: true, source: "path", root: "C:/OSGeo4W", binaries: { gdalinfo: { path: "C:/OSGeo4W/bin/gdalinfo.exe", version: "3.13.4" } }, python: null, node: null, images: {}, env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" }, checked: ["config", "C:/OSGeo4W/bin"], error: null },
-		{ id: "qgis", label: "QGIS", found: false, source: "missing", root: null, binaries: {}, python: { version: "3.12" }, node: null, images: {}, env: {}, checked: ["C:/QGIS"], error: "qgis_process not found" }
+	discovery: { checkedAt: "2026-01-02T00:00:00.000Z", auto: false, extraPaths: ["C:/extra"], probeTimeoutMs: 2000, cacheTtlMs: 60000, available: 2, runtimesAvailable: 4, sources: { path: 1, missing: 1 }, runtimeSources: { config: 1, "known-dir": 1, missing: 6 } },
+	runtimes: [
+		{ id: "python", label: "Python 解释器", kind: "language", category: "python", found: false, source: "missing", path: null, executable: null, root: null, prefix: null, workdir: null, version: null, libraries: [], covers: ["shapely"], skills: 5, checked: [], error: null, configured: null },
+		{ id: "java", label: "Java 运行时（JDK/JRE）", kind: "language", category: "java", found: true, source: "known-dir", path: "C:/JDK/bin/java.exe", executable: "C:/JDK/bin/java.exe", root: "C:/JDK", prefix: null, workdir: null, version: "25.0.5", libraries: ["geotools"], covers: ["geotools"], skills: 4, checked: ["C:/JDK/bin"], error: null, configured: null },
+		{ id: "dotnet", label: ".NET 运行时/SDK", kind: "language", category: "dotnet", found: false, source: "missing", path: null, executable: null, root: null, prefix: null, workdir: null, version: null, libraries: [], covers: [], skills: 7, checked: [], error: "not found", configured: null },
+		{ id: "docker", label: "Docker CLI", kind: "container", category: "service", found: false, source: "missing", path: null, executable: null, root: null, prefix: null, workdir: null, version: null, libraries: [], covers: ["postgis"], skills: 6, checked: [], error: null, configured: null },
+		{ id: "node", label: "Node 依赖工作区", kind: "node", category: "node", found: true, source: "config", path: "C:/ws", executable: null, root: "C:/ws", prefix: null, workdir: "C:/ws", version: null, libraries: [], covers: [], skills: 8, checked: ["C:/ws"], error: null, configured: { path: "C:/ws" } },
+		{ id: "osgeo4w", label: "OSGeo4W 安装根目录", kind: "bundle", category: "bundle", found: true, source: "config", path: "C:/OSGeo4W", executable: "C:/OSGeo4W/bin/gdalinfo.exe", root: "C:/OSGeo4W", prefix: null, workdir: null, version: null, libraries: ["gdal"], covers: ["gdal"], skills: 8, checked: ["C:/OSGeo4W"], error: null, configured: { path: "C:/OSGeo4W" } },
+		{ id: "qgis", label: "QGIS（正式版）", kind: "bundle", category: "qgis", found: false, source: "missing", path: null, executable: null, root: null, prefix: null, workdir: null, version: null, libraries: [], covers: ["qgis"], skills: 3, checked: [], error: null, configured: null },
+		{ id: "qgis-ltr", label: "QGIS LTS（长期支持版）", kind: "bundle", category: "qgis", found: true, source: "config", path: "C:/QGIS/apps/qgis-ltr/bin/qgis_process.exe", executable: "C:/QGIS/apps/qgis-ltr/bin/qgis_process.exe", root: "C:/QGIS", prefix: "C:/QGIS/apps/qgis-ltr", workdir: null, version: "3.44.17", libraries: ["qgis"], covers: ["qgis"], skills: 3, checked: ["C:/Program Files/QGIS 3.44.15"], error: null, configured: "C:/Program Files/QGIS 3.44.15" }
 	],
-	preferences: { file: "C:/Users/x/.dsh/plugin-data/opengis-skill/preferences.json", exists: true, error: null, tools: { gdal: { root: "C:/OSGeo4W" } }, count: 1 },
+	categories: [
+		{ id: "bundle", label: "OSGeo4W 套装", description: "一个 OSGeo4W 根目录", runtimes: [], libraries: [{ id: "gdal", label: "GDAL/OGR", runtime: "osgeo4w", found: true, source: "path", root: "C:/OSGeo4W", binaries: { gdalinfo: { path: "C:/OSGeo4W/bin/gdalinfo.exe", version: "3.13.4" } }, python: null, node: null, images: {}, env: {}, checked: ["config"], error: null }], skills: 8, found: true },
+		{ id: "qgis", label: "QGIS 套装", description: "QGIS 正式版与 LTS", runtimes: [], libraries: [{ id: "qgis", label: "QGIS", runtime: "qgis-ltr", found: true, source: "config", root: "C:/QGIS", binaries: { qgis_process: { path: "C:/QGIS/apps/qgis-ltr/bin/qgis_process.exe", version: "3.44.17" } }, python: { interpreter: "C:/QGIS/bin/python.exe", module: "qgis", version: "3.44.17" }, node: null, images: {}, env: {}, checked: [], error: "qgis_process not found" }], skills: 3, found: true },
+		{ id: "service", label: "容器与服务", description: "由 Docker 提供", runtimes: [], libraries: [{ id: "geoserver", label: "GeoServer", runtime: "docker", found: false, source: "missing", root: null, binaries: {}, python: null, node: null, images: { "docker.osgeo.org/geoserver": { present: false, id: null }, geoserver: { present: false, id: null } }, env: {}, checked: [], error: null }], skills: 2, found: false }
+	],
+	services: {
+		docker: { id: "docker", found: false, source: "missing", executable: null, path: null, version: null },
+		services: [
+			{ skill: "geoserver", library: "geoserver", label: "GeoServer", images: [{ image: "docker.osgeo.org/geoserver", present: false, id: null }, { image: "geoserver", present: false, id: null }], shared: ["geoserver", "geoserver-rest-api"], found: false, source: "missing" }
+		]
+	},
+	tools: [
+		{ id: "gdal", label: "GDAL/OGR", runtime: "osgeo4w", found: true, source: "path", root: "C:/OSGeo4W", binaries: { gdalinfo: { path: "C:/OSGeo4W/bin/gdalinfo.exe", version: "3.13.4" } }, python: null, node: null, images: {}, env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" }, checked: ["config", "C:/OSGeo4W/bin"], error: null },
+		{ id: "qgis", label: "QGIS", runtime: "qgis-ltr", found: false, source: "missing", root: null, binaries: {}, python: { version: "3.12" }, node: null, images: {}, env: {}, checked: ["C:/QGIS"], error: "qgis_process not found" }
+	],
+	preferences: { file: "C:/Users/x/.dsh/plugin-data/opengis-skill/preferences.json", exists: true, error: null, runtimes: { python: { path: "C:/Python/python.exe" }, "qgis-ltr": { path: "C:/QGIS-LTR" } }, tools: { gdal: { root: "C:/OSGeo4W" } }, count: 3, runtimeCount: 2, toolCount: 1 },
 	editable: { config: true, preferences: true, reason: null }
 };
 
@@ -355,23 +388,36 @@ test("form helpers parse lists and maps and build a normalized patch", () => {
 	assert.equal(draft.tools.gdal.binaries, "gdalinfo=C:/OSGeo4W/bin/gdalinfo.exe");
 	assert.equal(draft.tools.gdal.env, "GDAL_DATA=C:/OSGeo4W/share/gdal");
 	assert.equal(draft.addTool, "");
+	assert.equal(draft.runtimes.osgeo4w.path, "C:/OSGeo4W");
+	assert.equal(draft.runtimes.osgeo4w.env, "GDAL_DATA=C:/OSGeo4W/share/gdal");
+	assert.equal(draft.runtimes["qgis-ltr"].path, "C:/Program Files/QGIS 3.44.15");
+	assert.equal(draft.runtimes["qgis-ltr"].env, "");
+	assert.equal(draft.runtimes.node.path, "C:/ws");
+	assert.equal(draft.runtimes.python.path, "");
+	assert.equal(draft.runtimes.java.env, "");
 	// Defaults when discovery/remember chunks are missing.
-	const sparse = makeDraft({ catalog: {}, config: {} });
+	const sparse = makeDraft({ catalog: {}, config: {}, runtimes: [] });
 	assert.equal(sparse.auto, true);
 	assert.equal(sparse.probeTimeoutMs, "3000");
 	assert.equal(sparse.cacheTtlMs, "300000");
 	assert.equal(sparse.remember, true);
 	assert.equal(sparse.extraPaths, "");
 	assert.equal(sparse.scenario, "");
+	assert.deepEqual(JSON.parse(JSON.stringify(sparse.runtimes)), {});
+	// Options-only state synthesizes runtime slots from options.runtimes even without state.runtimes.
+	const optionsOnly = makeDraft({ catalog: {}, config: {}, options: { runtimes: [{ id: "python" }, { id: "java" }, "qgis"] } });
+	assert.deepEqual(Object.keys(optionsOnly.runtimes), ["python", "java", "qgis"]);
+	assert.equal(optionsOnly.runtimes.python.path, "");
 	// A draft with empty maps builds nulls so the raw fields are removed.
 	const cleared = {
 		scenario: "", groups: "", skills: "", exclude: "", auto: true, extraPaths: "", probeTimeoutMs: "abc", cacheTtlMs: "", prefer: "", remember: true,
+		runtimes: { python: { path: "  ", env: "" }, java: { path: "", env: "" } },
 		tools: { gdal: { root: "  ", binaries: "", env: "" } }
 	};
 	assert.deepEqual(JSON.parse(JSON.stringify(buildPatch(cleared))), {
 		scenario: null, groups: null, skills: null, exclude: null,
 		discovery: { auto: true, extraPaths: [], probeTimeoutMs: 3000, cacheTtlMs: 300000 },
-		prefer: [], remember: { enabled: true }, tools: null
+		prefer: [], remember: { enabled: true }, runtimes: null, tools: null
 	});
 	assert.deepEqual(JSON.parse(JSON.stringify(buildPatch(null))), {});
 	const patch = buildPatch(draft);
@@ -379,8 +425,21 @@ test("form helpers parse lists and maps and build a normalized patch", () => {
 		scenario: "web", groups: ["data"], skills: null, exclude: ["pdal"],
 		discovery: { auto: false, extraPaths: ["C:/extra"], probeTimeoutMs: 2000, cacheTtlMs: 60000 },
 		prefer: ["gdal"], remember: { enabled: false },
+		runtimes: {
+			osgeo4w: { path: "C:/OSGeo4W", env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" } },
+			"qgis-ltr": "C:/Program Files/QGIS 3.44.15",
+			node: "C:/ws"
+		},
 		tools: { gdal: { root: "C:/OSGeo4W", binaries: { gdalinfo: "C:/OSGeo4W/bin/gdalinfo.exe" }, env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" } } }
 	});
+	// Runtime-only entries (env without a path, or a path only) keep their shape.
+	const runtimeOnly = buildPatch({
+		scenario: "", groups: "", skills: "", exclude: "", auto: true, extraPaths: "", probeTimeoutMs: "3000", cacheTtlMs: "300000", prefer: "", remember: true,
+		runtimes: { java: { path: "", env: "JAVA_HOME=C:/JDK" }, dotnet: { path: "C:/dotnet", env: "" } },
+		tools: {}
+	});
+	assert.deepEqual(JSON.parse(JSON.stringify(runtimeOnly.runtimes)), { java: { env: { JAVA_HOME: "C:/JDK" } }, dotnet: "C:/dotnet" });
+	assert.equal(runtimeOnly.tools, null);
 });
 
 test("Panel renders loading, loaded tabs, save, refresh and preference actions", async () => {
@@ -410,15 +469,66 @@ test("Panel renders loading, loaded tabs, save, refresh and preference actions",
 	// Loaded state: title, chips, tabs and catalog content.
 	tree = render();
 	let text = textOf(tree);
-	assert.match(text, /技能目录/u);
-	assert.match(text, /已发现工具\/运行时: 1/u);
+	// The default tab is now the runtime-first "运行时与工具" page.
+	assert.match(text, /运行时与工具/u);
+	assert.match(text, /已发现运行时: 4 \/ 8/u);
+	assert.match(text, /已发现工具\/运行时: 2/u);
 	assert.match(text, /本机未发现: 1/u);
 	assert.match(text, /自动发现关闭/u);
-	assert.match(text, /技能目录/u);
+	assert.match(text, /OSGeo4W 安装根目录/u);
+	assert.match(text, /C:\/OSGeo4W/u);
 	assert.equal(requests[0].url, "/opengis-skill/state");
 	assert.equal(requests[0].method, "GET");
+	// Runtime rows show status, actual path, version, coverage, configured state and clear buttons.
+	assert.match(text, /检测到/u);
+	assert.match(text, /未检测到/u);
+	assert.match(text, /覆盖技能: 8/u);
+	assert.match(text, /已显式配置/u);
+	assert.match(text, /3\.44\.17/u);
+	assert.match(text, /C:\/QGIS\/apps\/qgis-ltr\/bin\/qgis_process\.exe/u);
+	let qgisLtrRow = null;
+	walk(tree, (element) => { if (qgisLtrRow === null && element.props && element.props.className === "ogis-tool-row" && textOf(element).includes("QGIS LTS")) qgisLtrRow = element; });
+	assert.ok(qgisLtrRow !== null, "the QGIS LTS runtime row is rendered");
+	const clearRuntimeButton = findByText(qgisLtrRow, "清除此项");
+	assert.ok(clearRuntimeButton !== null, "configured runtimes expose a clear action");
+	// Edit a runtime input and a QA env textarea; the draft feeds the save patch.
+	let runtimeInput = null;
+	let runtimeTextarea = null;
+	walk(tree, (element) => {
+		if (runtimeInput === null && element.type === "input" && element.props && element.props.value === "C:/Program Files/QGIS 3.44.15" && typeof element.props.onChange === "function") runtimeInput = element;
+		if (runtimeTextarea === null && element.type === "textarea" && element.props && typeof element.props.onChange === "function") runtimeTextarea = element;
+	});
+	assert.ok(runtimeInput !== null && runtimeTextarea !== null);
+	runtimeInput.props.onChange({ target: { value: "D:/QGIS 3.44" } });
+	// Edit the OSGeo4W env textarea (first textarea whose draft value mentions GDAL_DATA), then restore it.
+	let osgeoTextarea = null;
+	walk(tree, (element) => { if (osgeoTextarea === null && element.type === "textarea" && element.props && element.props.value === "GDAL_DATA=C:/OSGeo4W/share/gdal" && typeof element.props.onChange === "function") osgeoTextarea = element; });
+	assert.ok(osgeoTextarea !== null, "the configured OSGeo4W env textarea is rendered");
+	osgeoTextarea.props.onChange({ target: { value: "GDAL_DATA=D:/gdal" } });
+	tree = render();
+	let osgeoEdited = null;
+	walk(tree, (element) => { if (osgeoEdited === null && element.type === "textarea" && element.props && element.props.value === "GDAL_DATA=D:/gdal" && typeof element.props.onChange === "function") osgeoEdited = element; });
+	assert.ok(osgeoEdited !== null, "editing a runtime env textarea updates the draft");
+	osgeoEdited.props.onChange({ target: { value: "GDAL_DATA=C:/OSGeo4W/share/gdal" } });
+	tree = render();
+	tree = render();
+	let editedValue = null;
+	walk(tree, (element) => { if (editedValue === null && element.type === "input" && element.props && element.props.value === "D:/QGIS 3.44") editedValue = element.props.value; });
+	assert.equal(editedValue, "D:/QGIS 3.44", "editing a runtime path updates the draft");
+	// Restore the original value for the save assertion below.
+	editedValue = null;
+	walk(tree, (element) => { if (editedValue === null && element.type === "input" && element.props && element.props.value === "D:/QGIS 3.44" && typeof element.props.onChange === "function") editedValue = element; });
+	editedValue.props.onChange({ target: { value: "C:/Program Files/QGIS 3.44.15" } });
+	tree = render();
+	// Clearing a runtime empties its draft fields.
+	clearRuntimeButton.props.onClick();
+	tree = render();
+	text = textOf(tree);
+	let clearedStillPresent = false;
+	walk(tree, (element) => { if (element.type === "input" && element.props && element.props.value === "C:/Program Files/QGIS 3.44.15") clearedStillPresent = true; });
+	assert.equal(clearedStillPresent, false, "cleared runtime path leaves the draft");
 	// Switch to every tab so each render branch is exercised.
-	for (const label of ["发现策略与偏好", "按库指定路径", "本机工具状态", "已记住的偏好"]) {
+	for (const label of ["技能目录", "本机工具状态", "服务与镜像", "已记住的偏好"]) {
 		const tabButton = findByText(tree, label);
 		assert.ok(tabButton !== null, "tab button must exist: " + label);
 		tabButton.props.onClick();
@@ -428,10 +538,17 @@ test("Panel renders loading, loaded tabs, save, refresh and preference actions",
 	assert.match(text, /已记住的偏好/u);
 	assert.match(text, /preferences\.json/u);
 	assert.match(text, /C:\/OSGeo4W/u);
-	// Back to discovery and toggle fields.
-	const discoveryTab = findByText(tree, "发现策略与偏好");
-	discoveryTab.props.onClick();
+	// Remembered runtimes and tools are grouped separately, with runtime remove/clear actions.
+	assert.match(text, /按运行时记住（runtimes）/u);
+	assert.match(text, /按库覆盖（tools，高级）/u);
+	assert.match(text, /运行时 2 \/ 库覆盖 1/u);
+	assert.match(text, /C:\/Python\/python\.exe/u);
+	// Back to the catalog tab: the advanced discovery section holds the discovery fields.
+	const catalogTab = findByText(tree, "技能目录");
+	catalogTab.props.onClick();
 	tree = render();
+	assert.match(textOf(tree), /技能目录/u);
+	assert.match(textOf(tree), /高级：发现策略与偏好/u);
 	let switchNode = null;
 	walk(tree, (element) => {
 		if (switchNode === null && element.type === "button" && element.props && element.props.role === "switch" && element.props["aria-label"] === "启用自动发现" && typeof element.props.onClick === "function") switchNode = element;
@@ -453,6 +570,7 @@ test("Panel renders loading, loaded tabs, save, refresh and preference actions",
 	assert.equal(configRequest.method, "POST");
 	assert.equal(configRequest.body.patch.scenario, "web");
 	assert.equal(configRequest.body.patch.discovery.auto, true);
+	assert.equal(JSON.stringify(configRequest.body.patch.runtimes), JSON.stringify({ node: "C:/ws", osgeo4w: { path: "C:/OSGeo4W", env: { GDAL_DATA: "C:/OSGeo4W/share/gdal" } } }), "cleared qgis-ltr is omitted; untouched runtimes are saved as-is");
 	tree = render();
 	assert.match(textOf(tree), /配置已保存/u);
 	// Refresh tools: POST /refresh and state replaced.
@@ -470,14 +588,41 @@ test("Panel renders loading, loaded tabs, save, refresh and preference actions",
 	prefsTab.props.onClick();
 	tree = render();
 	responses.push({ status: 200, body: { ok: true, persisted: true, state: { ...SAMPLE_STATE, preferences: { ...SAMPLE_STATE.preferences, tools: { qgis: { root: "C:/QGIS" } }, count: 1 } } } });
-	const removeButton = findByText(tree, "移除");
+	// Runtime entries come first: the first Remove button belongs to the python runtime.
+	const firstRemoveButton = findByText(tree, "移除");
+	assert.ok(firstRemoveButton !== null);
+	firstRemoveButton.props.onClick();
+	await settle();
+	let prefsRequests = requests.filter((entry) => entry.url === "/opengis-skill/preferences");
+	assert.deepEqual(prefsRequests.at(-1).body, { action: "remove", runtime: "python" });
+	tree = render();
+	assert.match(textOf(tree), /已移除偏好/u);
+	// The per-library override row's Remove button posts the library id.
+	responses.length = 0;
+	responses.push({ status: 200, body: { ok: true, persisted: true, state: { ...SAMPLE_STATE, preferences: { ...SAMPLE_STATE.preferences, tools: {}, count: 2 } } } });
+	let gdalPrefsRow = null;
+	walk(tree, (element) => { if (gdalPrefsRow === null && element.props && element.props.className === "ogis-tool-row" && textOf(element).includes("gdal") === false && textOf(element).includes("根目录: C:/QGIS")) gdalPrefsRow = element; });
+	assert.ok(gdalPrefsRow !== null, "the remembered per-library override row is rendered");
+	const removeButton = findByText(gdalPrefsRow, "移除");
 	assert.ok(removeButton !== null);
 	removeButton.props.onClick();
 	await settle();
-	const prefsRequest = requests.find((entry) => entry.url === "/opengis-skill/preferences");
-	assert.deepEqual(prefsRequest.body, { action: "remove", library: "gdal" });
+	prefsRequests = requests.filter((entry) => entry.url === "/opengis-skill/preferences");
+	assert.deepEqual(prefsRequests.at(-1).body, { action: "remove", library: "qgis" });
 	tree = render();
 	assert.match(textOf(tree), /已移除偏好/u);
+	// Runtime remove buttons post the runtime id.
+	responses.length = 0;
+	responses.push({ status: 200, body: { ok: true, persisted: true, state: { ...SAMPLE_STATE, preferences: { ...SAMPLE_STATE.preferences, runtimes: { "qgis-ltr": { path: "C:/QGIS-LTR" } }, runtimeCount: 1, count: 2 } } } });
+	let qgisPrefsRow = null;
+	walk(tree, (element) => { if (qgisPrefsRow === null && element.props && element.props.className === "ogis-tool-row" && textOf(element).includes("qgis-ltr")) qgisPrefsRow = element; });
+	const removeRuntimeButton = findByText(qgisPrefsRow, "移除");
+	removeRuntimeButton.props.onClick();
+	await settle();
+	prefsRequests = requests.filter((entry) => entry.url === "/opengis-skill/preferences");
+	assert.deepEqual(prefsRequests.at(-1).body, { action: "remove", runtime: "qgis-ltr" });
+	tree = render();
+	assert.match(textOf(tree), /已移除偏好：qgis-ltr/u);
 	// Clear all preferences uses window.confirm and posts the clear action.
 	// The panel state still lists one preference until the server answers, so
 	// the clear button remains available right after the remove notice.
@@ -518,6 +663,141 @@ test("Panel renders loading, loaded tabs, save, refresh and preference actions",
 	assert.match(textOf(tree2), /技能目录/u);
 	fake.cleanup();
 	second.fake.cleanup();
+});
+
+test("Panel covers advanced tools editing, confirm cancel and service images", async () => {
+	const requests = [];
+	let answer = SAMPLE_STATE;
+	const confirmResult = false;
+	const fetch = async (url, init) => {
+		requests.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : undefined });
+		return { ok: true, status: 200, text: async () => JSON.stringify(answer) };
+	};
+	const { moduleFace, fake } = instantiate({ fetch, window: { confirm: () => confirmResult } });
+	const Panel = moduleFace.__test.Panel;
+	const render = () => { fake.begin(); return Panel({ ctx: { get: () => undefined } }); };
+	let tree = render();
+	fake.flushEffects();
+	await settle();
+	tree = render();
+	const tabTo = (label) => { const button = findByText(tree, label); assert.ok(button !== null, "tab: " + label); button.props.onClick(); tree = render(); };
+	// Runtimes tab: add a per-library override inside the advanced section and remove it.
+	tabTo("运行时与工具");
+	assert.match(textOf(tree), /高级：按库覆盖（tools）/u);
+	assert.ok(findByText(tree, "添加库") !== null);
+	let addSelect = null;
+	walk(tree, (element) => { if (addSelect === null && element.type === "select" && element.props && typeof element.props.onChange === "function") addSelect = element; });
+	assert.ok(addSelect !== null);
+	addSelect.props.onChange({ target: { value: "qgis" } });
+	tree = render();
+	findByText(tree, "添加库").props.onClick();
+	tree = render();
+	let toolRow = null;
+	walk(tree, (element) => { if (toolRow === null && element.props && element.props.className === "ogis-tool-row" && textOf(element).includes("qgis · QGIS")) toolRow = element; });
+	assert.ok(toolRow !== null, "the added library row appears in the advanced section");
+	let rootInput = null;
+	walk(toolRow, (element) => { if (rootInput === null && element.type === "input" && element.props && typeof element.props.onChange === "function") rootInput = element; });
+	assert.ok(rootInput !== null);
+	rootInput.props.onChange({ target: { value: "C:/CustomQGIS" } });
+	tree = render();
+	// Save posts the added per-library override together with the runtime entries.
+	const save = findByText(tree, "保存配置");
+	save.props.onClick();
+	await settle();
+	const configRequest = requests.filter((entry) => entry.url === "/opengis-skill/config").at(-1);
+	assert.equal(configRequest.body.patch.tools.gdal.root, "C:/OSGeo4W");
+	assert.equal(configRequest.body.patch.tools.qgis.root, "C:/CustomQGIS");
+	// Removing the added override takes it out of the next patch.
+	tree = render();
+	toolRow = null;
+	walk(tree, (element) => { if (toolRow === null && element.props && element.props.className === "ogis-tool-row" && textOf(element).includes("qgis · QGIS")) toolRow = element; });
+	findByText(toolRow, "移除").props.onClick();
+	tree = render();
+	// Re-query the save button from the fresh tree after the draft update.
+	findByText(tree, "保存配置").props.onClick();
+	await settle();
+	tree = render();
+	const afterRemove = requests.filter((entry) => entry.url === "/opengis-skill/config").at(-1);
+	assert.equal(Object.hasOwn(afterRemove.body.patch.tools, "qgis"), false);
+	// Status tab renders categorized runtimes and libraries including the per-tool error note.
+	answer = { ...SAMPLE_STATE, categories: SAMPLE_STATE.categories.map((category) => category.id === "qgis" ? { ...category, runtimes: SAMPLE_STATE.runtimes.filter((entry) => entry.id === "qgis" || entry.id === "qgis-ltr") } : category) };
+	const second = instantiate({ fetch });
+	const render2 = () => { second.fake.begin(); return second.moduleFace.__test.Panel({ ctx: { get: () => undefined } }); };
+	let tree2 = render2();
+	second.fake.flushEffects();
+	await settle();
+	tree2 = render2();
+	findByText(tree2, "本机工具状态").props.onClick();
+	tree2 = render2();
+	const statusText = textOf(tree2);
+	assert.match(statusText, /QGIS 套装/u);
+	assert.match(statusText, /QGIS LTS（长期支持版）/u);
+	assert.match(statusText, /3\.44\.17/u);
+	assert.match(statusText, /技能数: 8/u);
+	assert.match(statusText, /qgis_process not found/u);
+	assert.match(statusText, /缺失/u);
+	assert.match(statusText, /容器与服务/u);
+	// Services tab: Docker status, unknown image state without Docker, and image rows.
+	findByText(tree2, "服务与镜像").props.onClick();
+	tree2 = render2();
+	const servicesText = textOf(tree2);
+	assert.match(servicesText, /Docker CLI/u);
+	assert.match(servicesText, /未检测到 Docker/u);
+	assert.match(servicesText, /docker\.osgeo\.org\/geoserver/u);
+	assert.match(servicesText, /未探测（需 Docker CLI）/u);
+	assert.match(servicesText, /不会自动拉取/u);
+	// With Docker present and images present/missing the row shows per-image status.
+	answer = {
+		...SAMPLE_STATE,
+		services: {
+			docker: { id: "docker", found: true, source: "path", executable: "C:/Docker/docker.exe", version: "27.0" },
+			services: [
+				{ skill: "geoserver", library: "geoserver", label: "GeoServer", images: [{ image: "docker.osgeo.org/geoserver", present: true, id: "sha256:1" }, { image: "geoserver", present: false, id: null }], shared: ["geoserver", "geoserver-rest-api"], found: true, source: "path" },
+				{ skill: "opendronemap", library: "opendronemap", label: "OpenDroneMap", images: [], shared: ["opendronemap"], found: false, source: "missing" }
+			]
+		}
+	};
+	const third = instantiate({ fetch, window: { confirm: () => confirmResult } });
+	const render3 = () => { third.fake.begin(); return third.moduleFace.__test.Panel({ ctx: { get: () => undefined } }); };
+	let tree3 = render3();
+	third.fake.flushEffects();
+	await settle();
+	tree3 = render3();
+	findByText(tree3, "服务与镜像").props.onClick();
+	tree3 = render3();
+	const dockerText = textOf(tree3);
+	assert.match(dockerText, /Docker 可用/u);
+	assert.match(dockerText, /27\.0/u);
+	assert.match(dockerText, /镜像存在/u);
+	assert.match(dockerText, /镜像缺失/u);
+	assert.match(dockerText, /该服务没有镜像要求/u);
+	// Preferences: declining the confirm dialog must not send a request.
+	findByText(tree3, "已记住的偏好").props.onClick();
+	tree3 = render3();
+	const before = requests.length;
+	const confirmButton = findByText(tree3, "清空全部偏好");
+	assert.ok(confirmButton !== null);
+	confirmButton.props.onClick();
+	await settle();
+	assert.equal(requests.length, before, "cancelling the confirm dialog sends no request");
+	// Read-only state disables editing controls on every tab.
+	answer = { ...SAMPLE_STATE, editable: { config: false, preferences: false, reason: null } };
+	const fourth = instantiate({ fetch });
+	const render4 = () => { fourth.fake.begin(); return fourth.moduleFace.__test.Panel({ ctx: { get: () => undefined } }); };
+	let tree4 = render4();
+	fourth.fake.flushEffects();
+	await settle();
+	tree4 = render4();
+	for (const label of ["服务与镜像", "本机工具状态", "技能目录", "已记住的偏好", "运行时与工具"]) {
+		findByText(tree4, label).props.onClick();
+		tree4 = render4();
+		assert.ok(textOf(tree4).length > 0);
+		assert.equal(findByText(tree4, "保存配置").props.disabled, true, "save stays disabled when read-only on " + label);
+	}
+	fake.cleanup();
+	second.fake.cleanup();
+	third.fake.cleanup();
+	fourth.fake.cleanup();
 });
 
 test("Panel shows the no-editor notice and handles error responses from /state", async () => {

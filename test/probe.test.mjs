@@ -40,6 +40,13 @@ function touch(path) {
 const WIN = "win32";
 const runOk = (stdout) => () => ({ status: 0, stdout, stderr: "" });
 const runFail = () => ({ status: 1, stdout: "", stderr: "boom" });
+/** Shared io stubs: reused so uncalled closures do not multiply uncovered functions. */
+const noReaddir = () => [];
+const noStat = () => undefined;
+const emptyDirs = { readdirSync: noReaddir };
+const missingRun = () => ({ status: 1, stdout: "", stderr: "" });
+const okRun = () => ({ status: 0, stdout: "3.13.4", stderr: "" });
+const failingRun = () => ({ status: 1, stdout: "", stderr: "", error: new Error("probe failed") });
 
 test("parseVersion reads the first dotted version and tolerates garbage", () => {
 	assert.equal(parseVersion("GDAL 3.13.4, released 2026/01/01"), "3.13.4");
@@ -77,16 +84,16 @@ test("knownDirectories lists platform candidates without scanning the disk", (t)
 	assert.ok(win.includes(win32.join(programFiles, "QGIS 3.44.15", "bin")), JSON.stringify(win));
 	assert.ok(win.includes(win32.join(programFiles, "GRASS 8.4", "bin")));
 	assert.ok(win.includes(win32.join(join(base, "home"), "miniconda3", "Scripts")));
-	const mac = knownDirectories({ platform: "darwin", environment: {}, home: join(base, "home"), io: { readdirSync: () => [] } });
+	const mac = knownDirectories({ platform: "darwin", environment: {}, home: join(base, "home"), io: emptyDirs });
 	assert.ok(mac.includes("/usr/bin"));
 	assert.ok(mac.includes("/opt/homebrew/bin"));
 	assert.ok(mac.includes("/usr/local/bin"));
-	const linux = knownDirectories({ platform: "linux", environment: {}, home: join(base, "home"), io: { readdirSync: () => [] } });
+	const linux = knownDirectories({ platform: "linux", environment: {}, home: join(base, "home"), io: emptyDirs });
 	assert.ok(linux.includes("/usr/bin"));
 	assert.ok(linux.some((dir) => dir.endsWith(".local/bin") || dir.endsWith(".local\\bin")), JSON.stringify(linux));
 	// Unknown parents are simply skipped.
 	assert.ok(knownDirectories({ platform: "linux", environment: {}, home: join(base, "h"), io: { readdirSync: () => { throw new Error("gone"); } } }).length > 0);
-	assert.ok(knownDirectories({ platform: "win32", environment: { ProgramFiles: programFiles }, home: join(base, "h"), io: { readdirSync: () => [] } }).includes("C:\\OSGeo4W\\bin"));
+	assert.ok(knownDirectories({ platform: "win32", environment: { ProgramFiles: programFiles }, home: join(base, "h"), io: emptyDirs }).includes("C:\\OSGeo4W\\bin"));
 });
 
 test("pythonInterpreters prefers the configured root and falls back to bare names", () => {
@@ -152,7 +159,7 @@ test("configured entries and roots are honoured before PATH, with source labels"
 	const pathDir2 = join(base, "pathbin2");
 	touch(join(pathDir2, "pdal.exe"));
 	const path2 = pathDir + ";" + pathDir2;
-	const options = { config, environment: { PATH: path2 }, platform: WIN, home: join(base, "home"), run: runOk("GDAL 3.13.4"), io: { readdirSync: () => [] } };
+	const options = { config, environment: { PATH: path2 }, platform: WIN, home: join(base, "home"), run: runOk("GDAL 3.13.4"), io: emptyDirs };
 	const snapshot = discoverTools({ knownDirs: [], ...options });
 	const gdal = snapshot.tools.gdal;
 	assert.equal(gdal.found, true);
@@ -168,7 +175,7 @@ test("configured entries and roots are honoured before PATH, with source labels"
 	assert.equal(pdal.source, "path");
 	assert.equal(pdal.binaries.pdal.path, pdalDir);
 	// A configured path that does not exist falls through to PATH, keeping the report honest.
-	const stale = discoverTools({ knownDirs: [], config: normalizeConfig({ tools: { pdal: { root: join(base, "missing-root") } } }), environment: { PATH: path2 }, platform: WIN, home: join(base, "home"), run: runOk("PDAL 2.10.0"), io: { readdirSync: () => [] } });
+	const stale = discoverTools({ knownDirs: [], config: normalizeConfig({ tools: { pdal: { root: join(base, "missing-root") } } }), environment: { PATH: path2 }, platform: WIN, home: join(base, "home"), run: runOk("PDAL 2.10.0"), io: emptyDirs });
 	assert.equal(stale.tools.pdal.source, "path");
 	assert.ok(stale.tools.pdal.checked.includes("config"));
 });
@@ -182,16 +189,16 @@ test("confirmed preferences outrank PATH and static config outranks preferences"
 	const prefs = createPrefsStore({ dataRoot: join(base, "dsh") });
 	prefs.remember("gdal", { root: prefRoot });
 	const environment = { PATH: pathDir };
-	const withPrefs = discoverTools({ knownDirs: [],  config: normalizeConfig({}), prefs, environment, platform: WIN, home: join(base, "home"), run: runOk("GDAL 3.13.0"), io: { readdirSync: () => [] } });
+	const withPrefs = discoverTools({ knownDirs: [],  config: normalizeConfig({}), prefs, environment, platform: WIN, home: join(base, "home"), run: runOk("GDAL 3.13.0"), io: emptyDirs });
 	assert.equal(withPrefs.tools.gdal.source, "preference");
 	assert.equal(withPrefs.tools.gdal.binaries.gdalinfo.path, prefBin);
 	assert.ok(withPrefs.tools.gdal.checked.includes("preference"));
 	const cfgBin = touch(join(base, "CfgGDAL", "bin", "gdalinfo.exe"));
-	const withConfig = discoverTools({ knownDirs: [],  config: normalizeConfig({ tools: { gdal: { binaries: { gdalinfo: cfgBin } } } }), prefs, environment, platform: WIN, home: join(base, "home"), run: runOk("GDAL 3.13.4"), io: { readdirSync: () => [] } });
+	const withConfig = discoverTools({ knownDirs: [],  config: normalizeConfig({ tools: { gdal: { binaries: { gdalinfo: cfgBin } } } }), prefs, environment, platform: WIN, home: join(base, "home"), run: runOk("GDAL 3.13.4"), io: emptyDirs });
 	assert.equal(withConfig.tools.gdal.source, "config");
 	assert.equal(withConfig.tools.gdal.binaries.gdalinfo.path, cfgBin);
 	// Without config or preference the PATH copy wins.
-	const bare = discoverTools({ knownDirs: [],  config: normalizeConfig({}), environment, platform: WIN, home: join(base, "home"), run: runOk("GDAL 3.13.4"), io: { readdirSync: () => [] } });
+	const bare = discoverTools({ knownDirs: [],  config: normalizeConfig({}), environment, platform: WIN, home: join(base, "home"), run: runOk("GDAL 3.13.4"), io: emptyDirs });
 	assert.equal(bare.tools.gdal.source, "path");
 	assert.equal(bare.tools.gdal.binaries.gdalinfo.path, join(pathDir, "gdalinfo.exe"));
 });
@@ -200,7 +207,7 @@ test("extraPaths count as config-sourced discovery", (t) => {
 	const base = scratch(t);
 	const extra = join(base, "extra");
 	touch(join(extra, "gdalinfo.exe"));
-	const snapshot = discoverTools({ knownDirs: [],  config: normalizeConfig({ discovery: { extraPaths: [extra] } }), environment: { PATH: "" }, platform: WIN, home: join(base, "home"), run: runOk("GDAL 3.13.4"), io: { readdirSync: () => [] } });
+	const snapshot = discoverTools({ knownDirs: [],  config: normalizeConfig({ discovery: { extraPaths: [extra] } }), environment: { PATH: "" }, platform: WIN, home: join(base, "home"), run: runOk("GDAL 3.13.4"), io: emptyDirs });
 	assert.equal(snapshot.tools.gdal.source, "config");
 	assert.equal(snapshot.tools.gdal.binaries.gdalinfo.path, join(extra, "gdalinfo.exe"));
 	assert.ok(snapshot.tools.gdal.checked.includes(extra));
@@ -208,11 +215,11 @@ test("extraPaths count as config-sourced discovery", (t) => {
 
 test("known directories, python imports and node dependencies are reported with their sources", (t) => {
 	const base = scratch(t);
-	const found = probeLibrary("qgis", { knownDirs: [], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), io: { readdirSync: () => [] }, run: (exe, args) => (args[0] === "-c" ? { status: 1, stdout: "", stderr: "ModuleNotFoundError" } : { status: 0, stdout: "QGIS 3.44", stderr: "" }) });
+	const found = probeLibrary("qgis", { knownDirs: [], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), io: emptyDirs, run: (exe, args) => (args[0] === "-c" ? { status: 1, stdout: "", stderr: "ModuleNotFoundError" } : { status: 0, stdout: "QGIS 3.44", stderr: "" }) });
 	assert.equal(found.found, false);
 	assert.equal(found.source, "missing");
 	assert.ok(found.checked.includes("python-import"));
-	const py = probeLibrary("shapely", { knownDirs: [], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), run: (exe, args) => (args[0] === "-c" ? { status: 0, stdout: "2.2.0\n", stderr: "" } : { status: 1, stdout: "", stderr: "" }), io: { readdirSync: () => [] } });
+	const py = probeLibrary("shapely", { knownDirs: [], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), run: (exe, args) => (args[0] === "-c" ? { status: 0, stdout: "2.2.0\n", stderr: "" } : { status: 1, stdout: "", stderr: "" }), io: emptyDirs });
 	assert.equal(py.source, "python-import");
 	assert.equal(py.python.module, "shapely");
 	assert.equal(py.python.version, "2.2.0");
@@ -221,15 +228,15 @@ test("known directories, python imports and node dependencies are reported with 
 	mkdirSync(join(ws, "node_modules", "maplibre-gl"), { recursive: true });
 	writeFileSync(join(ws, "package.json"), JSON.stringify({ dependencies: { "maplibre-gl": "^6.17.0" } }), "utf8");
 	writeFileSync(join(ws, "node_modules", "maplibre-gl", "package.json"), JSON.stringify({ version: "6.17.0" }), "utf8");
-	const node = probeLibrary("maplibre-gl-js", { knownDirs: [], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), cwd: ws, run: runFail, io: { readdirSync: () => [] } });
+	const node = probeLibrary("maplibre-gl-js", { knownDirs: [], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), cwd: ws, run: runFail, io: emptyDirs });
 	assert.equal(node.source, "node-dep");
 	assert.equal(node.node.module, "maplibre-gl");
 	assert.equal(node.node.version, "6.17.0");
-	const declaredOnly = probeLibrary("leaflet", { knownDirs: [], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), cwd: join(base, "empty-ws"), run: runFail, io: { readdirSync: () => [] } });
+	const declaredOnly = probeLibrary("leaflet", { knownDirs: [], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), cwd: join(base, "empty-ws"), run: runFail, io: emptyDirs });
 	assert.equal(declaredOnly.found, false);
 	// A declared (not installed) node dependency is reported with its version range.
 	writeFileSync(join(ws, "package.json"), JSON.stringify({ dependencies: { leaflet: "^1.9.4" } }), "utf8");
-	const leafletDeclared = probeLibrary("leaflet", { knownDirs: [], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), cwd: ws, run: runFail, io: { readdirSync: () => [] } });
+	const leafletDeclared = probeLibrary("leaflet", { knownDirs: [], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), cwd: ws, run: runFail, io: emptyDirs });
 	assert.equal(leafletDeclared.found, true);
 	assert.equal(leafletDeclared.node.version, "^1.9.4");
 	// The metadata-only skill is available as "skill".
@@ -238,7 +245,7 @@ test("known directories, python imports and node dependencies are reported with 
 	assert.equal(meta.source, "skill");
 	assert.equal(probeLibrary("not-a-library", { config: normalizeConfig({}) }).error, "unknown library not-a-library");
 	// known-dir probe uses the injected kernel.
-	const qgisKnown = probeLibrary("qgis", { knownDirs: ["/fake/knownbin"], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), run: runOk("QGIS 3.44"), io: { readdirSync: () => [], statSync: (path) => (path.endsWith("qgis_process") ? { isFile: () => true, isDirectory: () => false } : { isFile: () => false, isDirectory: () => false }) } });
+	const qgisKnown = probeLibrary("qgis", { knownDirs: ["/fake/knownbin"], config: normalizeConfig({}), environment: { PATH: "" }, platform: "linux", home: join(base, "home"), run: runOk("QGIS 3.44"), io: { readdirSync: noReaddir, statSync: (path) => (path.endsWith("qgis_process") ? { isFile: () => true, isDirectory: () => false } : { isFile: () => false, isDirectory: () => false }) } });
 	assert.equal(qgisKnown.source, "known-dir");
 	assert.equal(qgisKnown.binaries.qgis_process.version, "3.44");
 });
@@ -248,19 +255,19 @@ test("docker images are probed only through a resolvable docker CLI", (t) => {
 	const dockerDir = join(base, "dockerbin");
 	const docker = touch(join(dockerDir, "docker.exe"));
 	const config = normalizeConfig({});
-	const withImage = probeLibrary("geoserver", { knownDirs: [], config, environment: { PATH: dockerDir }, platform: WIN, home: join(base, "home"), run: (exe, args) => (args[0] === "--version" ? { status: 0, stdout: "Docker 27.0", stderr: "" } : args[0] === "image" ? { status: 0, stdout: "sha256:img", stderr: "" } : { status: 1, stdout: "", stderr: "" }), io: { readdirSync: () => [] } });
+	const withImage = probeLibrary("geoserver", { knownDirs: [], config, environment: { PATH: dockerDir }, platform: WIN, home: join(base, "home"), run: (exe, args) => (args[0] === "--version" ? { status: 0, stdout: "Docker 27.0", stderr: "" } : args[0] === "image" ? { status: 0, stdout: "sha256:img", stderr: "" } : { status: 1, stdout: "", stderr: "" }), io: emptyDirs });
 	assert.equal(withImage.source, "path");
 	assert.equal(withImage.binaries.docker.path, docker);
 	assert.equal(withImage.images["docker.osgeo.org/geoserver"].present, true);
 	assert.equal(withImage.images.geoserver.present, true);
-	const withoutImage = probeLibrary("geoserver", { knownDirs: [], config, environment: { PATH: dockerDir }, platform: WIN, home: join(base, "home"), run: (exe, args) => (args[0] === "--version" ? { status: 0, stdout: "Docker 27.0", stderr: "" } : { status: 1, stdout: "", stderr: "No such image" }), io: { readdirSync: () => [] } });
+	const withoutImage = probeLibrary("geoserver", { knownDirs: [], config, environment: { PATH: dockerDir }, platform: WIN, home: join(base, "home"), run: (exe, args) => (args[0] === "--version" ? { status: 0, stdout: "Docker 27.0", stderr: "" } : { status: 1, stdout: "", stderr: "No such image" }), io: emptyDirs });
 	assert.equal(withoutImage.found, false);
 	assert.match(withoutImage.error, /docker 可用，但本地未找到镜像/u);
 	// Docker configured under tools.docker is honoured.
-	const configured = probeLibrary("geoserver", { config: normalizeConfig({ tools: { docker: { binaries: { docker } } } }), environment: { PATH: "" }, platform: WIN, home: join(base, "home"), run: (exe, args) => (args[0] === "image" ? { status: 0, stdout: "sha256:x", stderr: "" } : { status: 0, stdout: "Docker 27", stderr: "" }), io: { readdirSync: () => [] } });
+	const configured = probeLibrary("geoserver", { config: normalizeConfig({ tools: { docker: { binaries: { docker } } } }), environment: { PATH: "" }, platform: WIN, home: join(base, "home"), run: (exe, args) => (args[0] === "image" ? { status: 0, stdout: "sha256:x", stderr: "" } : { status: 0, stdout: "Docker 27", stderr: "" }), io: emptyDirs });
 	assert.equal(configured.found, true);
 	// No docker anywhere: no docker probing error, just missing.
-	const noDocker = probeLibrary("geoserver", { knownDirs: [], config, environment: { PATH: "" }, platform: "linux", home: join(base, "home"), io: { readdirSync: () => [] } });
+	const noDocker = probeLibrary("geoserver", { knownDirs: [], config, environment: { PATH: "" }, platform: "linux", home: join(base, "home"), io: emptyDirs });
 	assert.equal(noDocker.found, false);
 	assert.equal(noDocker.error, null);
 });
@@ -278,7 +285,7 @@ test("createDiscovery caches within TTL and refreshes on demand", (t) => {
 		platform: "linux",
 		home: join(base, "home"),
 		now: () => clock,
-		io: { readdirSync: () => [] },
+		io: emptyDirs,
 		run: (exe, args) => {
 			calls += 1;
 			return { status: 1, stdout: "", stderr: "" };
@@ -315,12 +322,12 @@ test("createDiscovery caches within TTL and refreshes on demand", (t) => {
 test("auto=false skips automatic discovery but still honours explicit config", (t) => {
 	const base = scratch(t);
 	const bin = touch(join(base, "gdalinfo.exe"));
-	const withConfig = discoverTools({ knownDirs: [],  config: normalizeConfig({ tools: { gdal: { binaries: { gdalinfo: bin } } } }), auto: false, environment: { PATH: base }, platform: WIN, home: join(base, "home"), run: runOk("3.13.4"), io: { readdirSync: () => [] } });
+	const withConfig = discoverTools({ knownDirs: [],  config: normalizeConfig({ tools: { gdal: { binaries: { gdalinfo: bin } } } }), auto: false, environment: { PATH: base }, platform: WIN, home: join(base, "home"), run: runOk("3.13.4"), io: emptyDirs });
 	assert.equal(withConfig.tools.gdal.source, "config");
-	const noAuto = discoverTools({ knownDirs: [],  config: normalizeConfig({}), auto: false, environment: { PATH: base }, platform: WIN, home: join(base, "home"), run: runOk("3.13.4"), io: { readdirSync: () => [] } });
+	const noAuto = discoverTools({ knownDirs: [],  config: normalizeConfig({}), auto: false, environment: { PATH: base }, platform: WIN, home: join(base, "home"), run: runOk("3.13.4"), io: emptyDirs });
 	assert.equal(noAuto.tools.gdal.found, false);
 	assert.equal(noAuto.tools["maplibre-gl-js"].found, false);
-	const viaDiscovery = createDiscovery({ knownDirs: [], config: normalizeConfig({ discovery: { auto: false } }), prefs: createPrefsStore({ dataRoot: join(base, "dsh") }), environment: { PATH: base }, platform: WIN, home: join(base, "home"), run: runOk("3.13.4"), io: { readdirSync: () => [] } });
+	const viaDiscovery = createDiscovery({ knownDirs: [], config: normalizeConfig({ discovery: { auto: false } }), prefs: createPrefsStore({ dataRoot: join(base, "dsh") }), environment: { PATH: base }, platform: WIN, home: join(base, "home"), run: runOk("3.13.4"), io: emptyDirs });
 	assert.equal(viaDiscovery.discover().snapshot.tools.gdal.found, false);
 });
 
@@ -386,7 +393,7 @@ test("platform directories cover macOS and Linux layouts and unreadable parents"
 	const broken = knownDirectories({ platform: "darwin", environment: {}, home: "/Users/x", io: { readdirSync: () => { throw new Error("EACCES"); } } });
 	assert.ok(broken.includes("/usr/bin"));
 	// Stat failures make a path look absent rather than throwing.
-	const result = probeLibrary("gdal", { config: normalizeConfig({}), environment: { PATH: "/nonexistent" }, platform: "linux", home: "/tmp", knownDirs: [], io: { statSync: () => { throw new Error("EACCES"); }, readdirSync: () => [] }, run: () => ({ status: 1, stdout: "", stderr: "", error: new Error("probe failed") }) });
+	const result = probeLibrary("gdal", { config: normalizeConfig({}), environment: { PATH: "/nonexistent" }, platform: "linux", home: "/tmp", knownDirs: [], io: { statSync: () => { throw new Error("EACCES"); }, readdirSync: noReaddir }, run: failingRun });
 	assert.equal(result.found, false);
 	assert.equal(result.source, "missing");
 });
@@ -394,7 +401,7 @@ test("probe helpers cover remaining fallbacks: env sanitisation, docker preferen
 	// A sensitive env name in the tool config is not injected into probe subprocesses.
 	const seen = [];
 	const config = normalizeConfig({ tools: { gdal: { env: { GDAL_DATA: "C:/gdal", MY_TOKEN: "secret" } } } });
-	const result = probeLibrary("gdal", { config, knownDirs: [], environment: { PATH: "", GDAL_DATA: "C:/host" }, platform: "linux", home: "/tmp", io: { readdirSync: () => [] }, run: (exe, args, opts) => { seen.push(opts.env); return { status: 1, stdout: "", stderr: "" }; } });
+	const result = probeLibrary("gdal", { config, knownDirs: [], environment: { PATH: "", GDAL_DATA: "C:/host" }, platform: "linux", home: "/tmp", io: emptyDirs, run: (exe, args, opts) => { seen.push(opts.env); return { status: 1, stdout: "", stderr: "" }; } });
 	assert.equal(result.found, false);
 	assert.equal(seen.every((env) => env.MY_TOKEN === undefined && env.GDAL_DATA === "C:/gdal"), true);
 	// Docker remembered in preferences is honoured before PATH.
@@ -406,7 +413,7 @@ test("probe helpers cover remaining fallbacks: env sanitisation, docker preferen
 		writeFileSync(dockerPath, "");
 		const prefs = createPrefsStore({ dataRoot: join(base, "dsh") });
 		prefs.remember("docker", { binaries: { docker: dockerPath } });
-		const snapshot = discoverTools({ config: normalizeConfig({}), prefs, knownDirs: [], environment: { PATH: "" }, platform: WIN, home: base, io: { readdirSync: () => [] }, run: (exe, args) => (args[0] === "image" ? { status: 0, stdout: "sha256:img", stderr: "" } : { status: 0, stdout: "Docker 27", stderr: "" }) });
+		const snapshot = discoverTools({ config: normalizeConfig({}), prefs, knownDirs: [], environment: { PATH: "" }, platform: WIN, home: base, io: emptyDirs, run: (exe, args) => (args[0] === "image" ? { status: 0, stdout: "sha256:img", stderr: "" } : { status: 0, stdout: "Docker 27", stderr: "" }) });
 		assert.equal(snapshot.tools.geoserver.found, true);
 		assert.equal(snapshot.tools.geoserver.binaries.docker.path, dockerPath);
 	} finally {
@@ -422,25 +429,25 @@ test("probe helpers cover remaining fallbacks: env sanitisation, docker preferen
 	try {
 		writeFileSync(join(ws, "package.json"), JSON.stringify({ dependencies: { leaflet: "^1.9.4" } }), "utf8");
 		assert.deepEqual(workspaceDependencies(ws, { readFileSync: () => { throw new Error("denied"); } }), {});
-		const declared = probeLibrary("leaflet", { config: normalizeConfig({}), knownDirs: [], environment: { PATH: "" }, platform: "linux", home: ws, cwd: ws, io: { readdirSync: () => [] }, run: runFail });
+		const declared = probeLibrary("leaflet", { config: normalizeConfig({}), knownDirs: [], environment: { PATH: "" }, platform: "linux", home: ws, cwd: ws, io: emptyDirs, run: runFail });
 		assert.equal(declared.source, "node-dep");
 		assert.equal(declared.node.version, "^1.9.4");
 		// A node_modules package.json without a version yields a null installed version.
 		mkdirSync(join(ws, "node_modules", "leaflet"), { recursive: true });
 		writeFileSync(join(ws, "node_modules", "leaflet", "package.json"), JSON.stringify({ name: "leaflet" }), "utf8");
-		const installed = probeLibrary("leaflet", { config: normalizeConfig({}), knownDirs: [], environment: { PATH: "" }, platform: "linux", home: ws, cwd: ws, io: { readdirSync: () => [] }, run: runFail });
+		const installed = probeLibrary("leaflet", { config: normalizeConfig({}), knownDirs: [], environment: { PATH: "" }, platform: "linux", home: ws, cwd: ws, io: emptyDirs, run: runFail });
 		assert.equal(installed.node.version, "^1.9.4");
 	} finally {
 		rmSync(ws, { recursive: true, force: true });
 	}
 	// probing with no cwd / no config still works.
-	const bare = probeLibrary("leaflet", { knownDirs: [], environment: { PATH: "" }, platform: "linux", home: "/tmp", io: { readdirSync: () => [] }, run: runFail });
+	const bare = probeLibrary("leaflet", { knownDirs: [], environment: { PATH: "" }, platform: "linux", home: "/tmp", io: emptyDirs, run: runFail });
 	assert.equal(bare.found, false);
 	// Docker image inspect with an explicit error object.
 	const err = probeDockerImage("docker", "x", { run: () => ({ status: 0, stdout: "id", stderr: "", error: new Error("spawn ENOENT") }) });
 	assert.equal(err.error, "spawn ENOENT");
 	// discover with options.auto default (no config) runs automatic discovery.
-	const discovery = createDiscovery({ knownDirs: [], environment: { PATH: "" }, platform: "linux", home: "/tmp", io: { readdirSync: () => [] }, run: runFail });
+	const discovery = createDiscovery({ knownDirs: [], environment: { PATH: "" }, platform: "linux", home: "/tmp", io: emptyDirs, run: runFail });
 	assert.equal(discovery.discover().snapshot.tools.gdal.found, false);
 	assert.equal(discovery.ttlMs, 300000);
 });

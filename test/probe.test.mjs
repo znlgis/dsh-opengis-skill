@@ -320,7 +320,7 @@ test("auto=false skips automatic discovery but still honours explicit config", (
 	const noAuto = discoverTools({ knownDirs: [],  config: normalizeConfig({}), auto: false, environment: { PATH: base }, platform: WIN, home: join(base, "home"), run: runOk("3.13.4"), io: { readdirSync: () => [] } });
 	assert.equal(noAuto.tools.gdal.found, false);
 	assert.equal(noAuto.tools["maplibre-gl-js"].found, false);
-	const viaDiscovery = createDiscovery({ config: normalizeConfig({ discovery: { auto: false } }), prefs: createPrefsStore({ dataRoot: join(base, "dsh") }), environment: { PATH: base }, platform: WIN, home: join(base, "home"), run: runOk("3.13.4"), io: { readdirSync: () => [] } });
+	const viaDiscovery = createDiscovery({ knownDirs: [], config: normalizeConfig({ discovery: { auto: false } }), prefs: createPrefsStore({ dataRoot: join(base, "dsh") }), environment: { PATH: base }, platform: WIN, home: join(base, "home"), run: runOk("3.13.4"), io: { readdirSync: () => [] } });
 	assert.equal(viaDiscovery.discover().snapshot.tools.gdal.found, false);
 });
 

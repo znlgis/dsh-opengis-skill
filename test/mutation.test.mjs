@@ -801,10 +801,10 @@ test("runOneMutant kills a real hung detector and reports a timeout", (t) => {
 	assert.equal(record.status, "error");
 	assert.equal(record.errorReason, "timeout");
 	// spawnSync may report the timeout through error.code=ETIMEDOUT with signal
-	// null (observed on Linux Node 22/24/26) or with SIGTERM (Windows); accept
-	// either, but never a non-string signal.
+	// null and a non-null exitCode (Linux Node 22/24/26) or with SIGTERM and a
+	// null exitCode (Windows); accept either shape, never a broken type.
 	assert.ok(record.signal === null || typeof record.signal === "string");
-	assert.equal(record.exitCode, null);
+	assert.ok(record.exitCode === null || Number.isInteger(record.exitCode));
 	assert.deepEqual(readFileSync(join(directory, "lib", "one.js")), Buffer.from(source));
 });
 

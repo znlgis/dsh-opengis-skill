@@ -584,8 +584,9 @@ test("probeRuntime honours remembered runtimes before PATH and builds errors for
 	// pythonInterpreters scans versioned apps/PythonXXX directories under a root.
 	const appsIo = { readdirSync: () => [{ name: "Python312", isDirectory: () => true }, { name: "Python311", isDirectory: () => true }, { name: "Other", isDirectory: () => true }, { name: "file.txt", isDirectory: () => false }] };
 	const scanned = pythonInterpreters({ platform: "win32", environment: {}, root: "C:/OSGeo4W", io: appsIo });
-	assert.ok(scanned.includes(join("C:/OSGeo4W", "apps", "Python312", "python.exe")));
-	assert.ok(scanned.includes(join("C:/OSGeo4W", "apps", "Python311", "python.exe")));
+	// pythonInterpreters builds paths with win32.join when platform is win32, on every host OS.
+	assert.ok(scanned.includes(win32.join("C:/OSGeo4W", "apps", "Python312", "python.exe")));
+	assert.ok(scanned.includes(win32.join("C:/OSGeo4W", "apps", "Python311", "python.exe")));
 	// An OSGeo4W tree whose bin directory cannot be listed still scans via the regular lookup.
 	const unreadableRoot = tree(t, { "bin/gdalinfo.exe": true });
 	const unreadableBin = probeRuntime("osgeo4w", { config: normalizeConfig({ runtimes: { osgeo4w: unreadableRoot } }), bundleRoots: [], environment: {}, platform: WIN, home: base, run: runFail, io: { statSync: (candidate) => ({ isFile: () => /\.(?:exe|bat)$/iu.test(candidate), isDirectory: () => !/\.(?:exe|bat)$/iu.test(candidate) }), readdirSync: () => { throw new Error("EACCES"); } } });

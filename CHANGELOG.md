@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-31
+
+### Added — 原生设置面板（参考 @dsh-gis/dsh-qwen-token-plan-allin 的做法，按本项目需要精简）
+
+- **浏览器端面板**（`client.js`，`./client` 导出，`dsh.client: { platform: "web", immediately: true, inject: ["@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-settings"], external: [] }`）：以 `window.__ModuleLoader__.load({ id, factory(require) { ... } })` 注册到 DSH Web 客户端，在 **Plugins → 已安装 → OpenGIS 技能包 → 设置** 的 `plugins.bundle.config` 槽位（key 为包名）渲染一个只服务本项目的面板；零构建、React 取自宿主共享模块表、样式走 DSH 主题变量与内置中/英双语。五个页签：**技能目录**（场景预设/分组/显式技能/排除）、**发现策略与偏好**（自动发现、额外搜索路径、探测超时、缓存 TTL、偏好库顺序、记住开关）、**按库指定路径**（root / binaries / env，可增删库）、**本机工具状态**（已发现/缺失、来源、根目录、可执行文件与版本、已检查位置、缺失说明）、**已记住的偏好**（文件位置/存在性/数量、按库移除、清空）。没有通用表单引擎、徽标或轮询；`document`/`slots` 缺失或注册失败时只告警不抛错，样式随 `ctx.effect` 清理。
+- **Host 面板接口**（`lib/panel.js`，随 `webServer` 可选装配）：通过 `ctx.inject(["webServer"], …)` + `webCtx.effect` 注册同源前缀路由 `/opengis-skill`（`kind: "prefix"`, `auth: "required"`），提供 `GET /state`（只读快照；偏好文件只读读取，不改写/不备份）、`POST /refresh`（失效并重新探测发现缓存）、`POST /config`（请求体 `{ patch }`；只接受 `scenario/groups/skills/exclude/tools/discovery/prefer/remember`，先 `normalizeConfig()` 校验并拒绝疑似凭据的 env，再经 `configEditor.edit(entry, current => next)` 写回 profile 并沿用普通字段的重新加载生命周期；`null` 删除字段恢复默认；缺少 `configEditor`/入口返回 `CONFIG_UNAVAILABLE`）、`POST /preferences`（`remove` 指定库或 `clear` 全部，经插件自有偏好存储落盘/内存退化并失效发现缓存）。请求体上限 256KB，错误统一返回 `{ ok: false, error: { code, message } }` 与 `cache-control: no-store`。
+- **共享运行时**：`apply()` 创建的运行时同时供 `opengis_decide`/预执行守卫与面板使用，面板“重新探测工具”和偏好操作立即反映到工具结果；`configEditor` 与 `ctx.fiber.entry` 在请求时解析以适配插件重载。宿主无 `webServer` 时 `apply()` 不增加任何注入/路由（`inject` 仍为 `["skills"]`），行为与 0.7.0 相同；旧版 DSH 忽略 `dsh.client` 与 `./client`。
+- **修复**：`apply()` 把带派生 `selection` 的归一化配置传给 `createPluginRuntime()` 时会被二次校验拒绝并静默退回默认配置（`tools/discovery/prefer/remember` 配置因此对 `opengis_decide` 不生效、`inspect.config.error` 非空）；`resolveConfig()` 现在剥离派生字段后再校验（`lib/tool.js`）。
+- **测试与文档**：新增 `test/panel.test.mjs`（状态快照、只读偏好、路由方法/路径、刷新、配置白名单/校验/凭据拒绝/错误映射/超大请求、偏好移除/清空、路由注册与释放、`wireSettingsPanel` 各分支）与 `test/client-panel.test.mjs`（在 `vm` 中加载浏览器脚本，覆盖清单声明、槽位注册/清理/降级、语言检测、翻译回退、表单解析与补丁构建、各页签渲染、保存/刷新/偏好操作/失败与只读状态）；`test/toolkit.test.mjs` 补配置传播、面板路由装配与共享运行时测试；`test/config.test.mjs`、`test/scripts.test.mjs`、`test/check-scripts.test.mjs` 同步版本/夹具。README、docs/DETAIL.md、locale/{zh,en}.json 补充面板说明与接口表；类型声明新增 `lib/panel.d.ts` 并更新 `lib/index.d.ts`。
+
+### Compatibility
+
+- `engines.dsh` 保持 `>=0.2.0-rc.2 <0.5.0-0`；面板相关新增能力只使用已在 DSH 0.4.0-rc.2 源码核对过的公开契约（`ctx.inject(["webServer"])`、`webServer.register({ kind: "prefix", path, auth: "required", handler })`、`configEditor.edit(entry, change)`、`plugins.bundle.config` 槽位与 `window.__ModuleLoader__` 客户端模块格式）；零运行时依赖、不 import DSH 内部包。
+
 ## [0.7.0] - 2026-12-31
 
 ### Added — GIS 任务执行入口（自主选型 + 本机工具发现/配置 + 确认 + 预执行守卫）

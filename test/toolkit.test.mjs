@@ -54,8 +54,9 @@ test("apply with inject wires the toolkit once tools are available", async () =>
 	});
 	apply(host, { scenario: "web", tools: { gdal: { root: "C:/OSGeo4W" } } });
 	assert.equal(host.providers.length, 1);
-	assert.equal(injected.length, 1);
+	assert.equal(injected.length, 2, "apply injects the toolkit and the optional webServer-backed settings panel");
 	assert.deepEqual([...injected[0].deps], ["tools"]);
+	assert.deepEqual([...injected[1].deps], ["webServer"]);
 	injected[0].callback(host);
 	assert.equal(tools.length, 1);
 	assert.equal(tools[0].name, "opengis_decide");
@@ -82,6 +83,97 @@ test("registerToolkit falls back to ctx.tools when ctx.inject is unavailable", (
 	assert.equal(typeof createProvider, "function");
 	assert.deepEqual(emptyPrefs.read(), { tools: {} });
 });
+
+test("apply keeps the configured tools/discovery/preference fields visible to the tool", async () => {
+	const tools = [];
+	const host = skillsHost({
+		tools: { register: (tool) => { tools.push(tool); return noop; } },
+		on: () => noop,
+		get: getNothing
+	});
+	apply(host, { scenario: "web", tools: { gdal: { root: "C:/OSGeo4W" } }, discovery: { auto: false, extraPaths: ["C:/extra"], probeTimeoutMs: 1234, cacheTtlMs: 60000 }, prefer: ["gdal"], remember: { enabled: false } });
+	assert.equal(tools.length, 1);
+	const result = await tools[0].execute({ inspect: true }, { name: "opengis_decide", callId: "c", arguments: { inspect: true }, agent: { id: "s" }, signal: new AbortController().signal });
+	assert.equal(result.status, "inspected");
+	assert.equal(result.inspect.config.error, undefined, "the normalized config (with its derived selection) must not be rejected by the runtime");
+	assert.equal(result.inspect.config.discovery.auto, false);
+	assert.deepEqual([...result.inspect.config.discovery.extraPaths], ["C:/extra"]);
+	assert.equal(result.inspect.config.discovery.probeTimeoutMs, 1234);
+	assert.equal(result.inspect.config.discovery.cacheTtlMs, 60000);
+	assert.deepEqual([...result.inspect.config.prefer], ["gdal"]);
+	assert.deepEqual(result.inspect.config.tools, { gdal: { root: "C:/OSGeo4W" } });
+	assert.equal(result.inspect.config.remember.enabled, false);
+});
+
+test("apply exposes a working settings route when the host provides webServer", () => {
+	const routes = [];
+	const server = { register(route) { routes.push(route); return noop; } };
+	let effects = 0;
+	const host = skillsHost({
+		webServer: server,
+		get: getNothing,
+		effect(fn) { effects += 1; return fn(); }
+	});
+	apply(host, { tools: { gdal: { root: "C:/OSGeo4W" } }, discovery: { auto: false } });
+	assert.equal(routes.length, 1);
+	assert.equal(routes[0].kind, "prefix");
+	assert.equal(routes[0].path, "/opengis-skill");
+	assert.equal(routes[0].auth, "required");
+	assert.equal(typeof routes[0].handler, "function");
+	assert.equal(effects, 1, "the route is registered once through ctx.effect when the host exposes effect");
+});
+
+test("the panel runtime shares state with the toolkit runtime", async () => {
+	const tools = [];
+	const routes = [];
+	let editorCalls = 0;
+	const editor = { async edit(_entry, change) { editorCalls += 1; return change({}, {}); } };
+	const host = skillsHost({
+		tools: { register: (tool) => { tools.push(tool); return noop; } },
+		on: () => noop,
+		get: (name) => (name === "configEditor" ? editor : undefined),
+		get webServer() { return { register: (route) => { routes.push(route); return noop; } }; },
+		fiber: { entry: { id: "opengis-skill" } }
+	});
+	apply(host, { tools: { gdal: { root: "C:/OSGeo4W" } }, discovery: { auto: false }, prefer: ["gdal"] });
+	assert.equal(tools.length, 1);
+	assert.equal(routes.length, 1);
+	const handler = routes[0].handler;
+	const state = await callRoute(handler, "GET", "/opengis-skill/state");
+	assert.equal(state.status, 200);
+	assert.equal(state.json.editable.config, true);
+	assert.equal(state.json.config.discovery.auto, false);
+	assert.equal(state.json.config.error, null);
+	// Refresh updates the same runtime the tool reads through inspect.
+	const refreshed = await callRoute(handler, "POST", "/opengis-skill/refresh", {});
+	assert.equal(refreshed.status, 200);
+	const inspected = await tools[0].execute({ inspect: true }, { name: "opengis_decide", callId: "c", arguments: { inspect: true }, agent: { id: "s" }, signal: new AbortController().signal });
+	assert.equal(inspected.inspect.checkedAt, refreshed.json.discovery.checkedAt);
+	// Saving config goes through the host editor exactly once.
+	const saved = await callRoute(handler, "POST", "/opengis-skill/config", { patch: { scenario: "data" } });
+	assert.equal(saved.status, 200);
+	assert.equal(editorCalls, 1);
+});
+
+/** Invoke a registered route handler with a fake request/response pair. */
+async function callRoute(handler, method, url, body) {
+	const req = {
+		method,
+		url,
+		async *[Symbol.asyncIterator]() {
+			if (body !== undefined) yield Buffer.from(JSON.stringify(body), "utf8");
+		}
+	};
+	const res = {
+		status: 0,
+		headers: {},
+		body: "",
+		writeHead(status, headers) { this.status = status; this.headers = headers ?? {}; },
+		end(text) { this.body = text ?? ""; }
+	};
+	await handler(req, res);
+	return { status: res.status, json: res.body ? JSON.parse(res.body) : null };
+}
 
 test("registerToolkit tolerates missing tools, duplicate registration and broken hooks", () => {
 	const normalized = normalizeConfig({}, [{ name: "gdal" }]);

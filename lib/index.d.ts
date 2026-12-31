@@ -233,7 +233,7 @@ export declare function diagnose(options?: OpenGisDiagnoseOptions): OpenGisDiagn
 /** Host context accepted by apply(); all v0.7.0 services are optional. */
 export interface OpenGisHostContext {
 	skills: { registerProvider(create: (control?: { signal?: AbortSignal }) => OpenGisSkillProvider): () => void };
-	/** Optional Cordis service injection; used to register the tool and guard once "tools" exists. */
+	/** Optional Cordis service injection; used to register the tool and guard once "tools" exists and the settings panel once "webServer" exists. */
 	inject?: (deps: readonly string[], callback: (ctx: OpenGisHostContext) => void) => unknown;
 	/** Optional tool registry; when present without inject, the toolkit is registered directly. */
 	tools?: { register(tool: unknown): () => void };
@@ -241,10 +241,16 @@ export interface OpenGisHostContext {
 	on?: (event: string, listener: (...args: unknown[]) => unknown) => () => void;
 	/** Optional service lookup for userQuestions. */
 	get?: (name: string) => unknown;
+	/** Optional DSH 0.4+ web server service; when present the settings panel routes are registered under /opengis-skill. */
+	webServer?: { register(route: unknown): unknown };
+	/** Optional Cordis effect helper used to tie the panel route to the plugin lifetime. */
+	effect?: (fn: () => unknown, label?: string) => unknown;
+	/** Optional loader fiber; its entry is passed to configEditor.edit() when the panel saves configuration. */
+	fiber?: { entry?: unknown };
 }
 
-/** Register the bundled provider on "ctx.skills" and, when "tools" is available, opengis_decide + the guard; called by the Cordis loader. */
+/** Register the bundled provider on "ctx.skills"; when "tools" is available register opengis_decide + the guard, and when "webServer" is available register the settings panel; called by the Cordis loader. */
 export declare function apply(ctx: OpenGisHostContext, config?: OpenGisSkillConfig): void;
 
 /** Register the opengis_decide tool and the tools/pre-execute guard on one ctx with "tools"; returns a disposer. */
-export declare function registerToolkit(ctx: Pick<OpenGisHostContext, "tools" | "on" | "get">, normalized: import("./config.js").OpenGisNormalizedConfig): (() => void) | undefined;
+export declare function registerToolkit(ctx: Pick<OpenGisHostContext, "tools" | "on" | "get">, normalized: import("./config.js").OpenGisNormalizedConfig, runtime?: unknown): (() => void) | undefined;

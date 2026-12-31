@@ -1,6 +1,6 @@
 {
   "name": "@dsh-gis/dsh-opengis-skill",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "OpenGIS skill pack for DeepSeek Harness: the 45 gis/ skills from opengis-skills, vendored byte-for-byte and loaded on demand, plus a DeepSeek Harness execution layer (tool mapping, background jobs, verification, consent, upstream routing metadata) appended at load time.",
   "type": "module",
   "main": "lib/index.js",
@@ -10,6 +10,7 @@
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./client": "./client.js",
     "./skill-file": {
       "types": "./lib/skill-file.d.ts",
       "default": "./lib/skill-file.js"
@@ -21,6 +22,7 @@
   },
   "icon": "./icon.svg",
   "files": [
+    "client.js",
     "lib",
     "assets",
     "docs",
@@ -41,6 +43,15 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ],
+      "external": []
     },
     "compatibility": {
       "verified": [
@@ -115,6 +126,18 @@
           "date": "2026-12-31",
           "result": "pass",
           "evidence": "test/dsh-engines-range.test.mjs"
+        },
+        {
+          "version": "0.4.0-rc.2",
+          "date": "2026-12-31",
+          "result": "pass",
+          "evidence": "test/client-panel.test.mjs"
+        },
+        {
+          "version": "0.4.0-rc.2",
+          "date": "2026-12-31",
+          "result": "pass",
+          "evidence": "test/panel.test.mjs"
         }
       ],
       "assumed": [

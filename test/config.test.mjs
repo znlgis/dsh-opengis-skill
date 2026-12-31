@@ -134,7 +134,7 @@ test("discovery, prefer and remember normalize valid values", () => {
 
 test("the documented config example parses and the real package stays loadable", () => {
 	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-	assert.equal(pkg.version, "0.7.0");
+	assert.equal(pkg.version, "0.8.0");
 	assert.match(pkg.engines.dsh, /^>=0\.2\.0-rc\.2 <0\.5\.0-0$/u);
 	const example = {
 		scenario: "web",

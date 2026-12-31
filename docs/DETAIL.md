@@ -14,6 +14,7 @@
 - **只加这层 harness 需要的东西**：上游正文逐字节保留，`adaptations/` 里的 DSH 执行约定（工具映射、Windows 改写、后台作业、产物验证、风险与权限、可选插件退路）在加载时追加。
 - **可裁剪**：插件配置 `scenario`（`web` / `server` / `data` / `all`）/ `groups` / `skills` / `exclude` 把目录裁到当前任务需要的范围；新增 `tools` / `discovery` / `prefer` / `remember` 四个可选字段配置工具路径与发现行为。
 - **可诊断**：`npm run diagnose`（或 `node -e` 一行调用 `diagnose()`）报告缺失技能、降级技能、悬空引用、快照哈希不符、目录 token 估算，以及 v0.7.0 的工具发现结果、来源统计、配置快照、偏好文件只读快照（位置/是否存在/读取错误/已记住数量）与配方覆盖检查；`healthy` 为假时退出码为 1；缺一个适配文件只会让该技能降级，不会让整个技能加载失败。
+- **原生设置面板（v0.8.0）**：bundle 导出 `./client`（`dsh.client.platform = "web"`），在 DSH Web 的 Plugins 详情页注册 `plugins.bundle.config` 槽位。面板只包含本项目需要的配置：技能目录（场景预设/分组/显式技能/排除）、发现策略与偏好（自动发现、额外搜索路径、探测超时、缓存 TTL、偏好库顺序、记住开关）、按库指定路径（root / binaries / env）、本机工具状态（已发现/缺失、来源、根目录、可执行文件与版本、已检查位置）以及已记住的偏好（移除/清空）。Host 侧 `lib/panel.js` 通过 `webServer` 注册同源前缀路由 `/opengis-skill`（`auth: "required"`）：`GET /state`、`POST /refresh`、`POST /config`（经 `configEditor.edit()` 写回 profile，白名单字段 + 归一化校验 + 拒绝凭据类 env）、`POST /preferences`（插件自有偏好存储的移除/清空）。面板与 `opengis_decide`/守卫共享同一运行时，重新探测与偏好操作立即生效；无 `webServer`/`configEditor` 时页面只读并说明原因，无头宿主与旧版 DSH 行为不变。
 - **可启停**：单包同时是 bundle 与插件（`dsh.bundle.patch`），在 **Plugins** 里启用或停用即可。
 
 ## 适合谁
@@ -22,4 +23,4 @@
 
 ## 不做什么
 
-它不会替你自动安装 GDAL/QGIS/GeoServer/Docker 镜像，也不绕过沙箱与审批；缺工具时会在确认卡片与诊断里告诉你缺什么、已检查哪些位置、怎么装，安装由你完成。安装/改系统环境/写 profile 不在插件职责内；覆盖数据、连接生产库等破坏性操作仍走宿主原有确认规则。
+它不会替你自动安装 GDAL/QGIS/GeoServer/Docker 镜像，也不绕过沙箱与审批；缺工具时会在确认卡片与诊断里告诉你缺什么、已检查哪些位置、怎么装，安装由你完成。设置面板只在用户点击“保存配置”后经宿主的 `configEditor` 写入该插件自己的配置字段，不改系统环境、不写凭据；覆盖数据、连接生产库等破坏性操作仍走宿主原有确认规则。

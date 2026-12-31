@@ -10,7 +10,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
 
 /** Root-relative copy of everything the two check scripts read. */
-const ENTRIES = ["package.json", "assets", "adaptations", "lib", "README.md", "upstream.json", "docs", "locale", "cordis.patch.yml", "icon.svg", "scripts"];
+const ENTRIES = ["package.json", "client.js", "assets", "adaptations", "lib", "README.md", "upstream.json", "docs", "locale", "cordis.patch.yml", "icon.svg", "scripts"];
 
 function copyRepository(destination) {
   for (const entry of ENTRIES) cpSync(join(root, entry), join(destination, entry), { recursive: true });

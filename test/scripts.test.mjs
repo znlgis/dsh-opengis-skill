@@ -10,6 +10,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const node = process.execPath;
 const COPIED_ENTRIES = [
 	"package.json",
+	"client.js",
 	"README.md",
 	"THIRD_PARTY_NOTICES.md",
 	"CHANGELOG.md",

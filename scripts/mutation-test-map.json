@@ -101,5 +101,9 @@
   "lib/tool.js": [
     "test/tool.test.mjs",
     "test/toolkit.test.mjs"
+  ],
+  "lib/panel.js": [
+    "test/panel.test.mjs",
+    "test/toolkit.test.mjs"
   ]
 }

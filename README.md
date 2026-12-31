@@ -31,6 +31,7 @@ DeepSeek Harness 的 **OpenGIS 技能包插件**：把 [opengis-skills](https://
 - **覆盖 GIS 全链路（45 个技能）**：GDAL、GDAL API、QGIS（qgis_process / PyQGIS / QGIS Server）、GeoServer（含 REST API 与 Cloud）、GeoNode、MapServer、PostGIS、DuckDB Spatial、SpatiaLite、PROJ、ProjNet4GeoAPI、PDAL、GRASS GIS、WhiteboxTools、JTS、NetTopologySuite、Esri Geometry API（Java/.NET）、GEOS、Shapely、GeoPandas、GeoPipeAgent、OpenGisDAF、CesiumJS、OpenLayers、Leaflet、BruTile、Mapbox GL JS、MapLibre GL JS、MapLibre Native、deck.gl、Kepler.gl、GeoLibre、OpenDroneMap、STAC/COG/TiTiler、SharpMap、Mapsui、GeoTools、OpenGIS Utils（Java/.NET），以及 `opengis-all` 全流程索引。
 - **按需加载**：注册的是 skill provider（`ctx.skills.registerProvider`），发现阶段只读 frontmatter；正文每次加载时读取，参考资料（`reference/*.md`）通过技能目录（resource base）相对解析。
 - **零运行时依赖**：只用 Node 内置模块，不 import DSH 内部包；全部资产、适配文件与 v0.7.0 新模块随 npm 包分发，整个包解包后约 1.6 MB（技能资产约 910 kB），npm tarball 约 577 kB（165 个文件）。
+- **原生设置面板（v0.8.0）**：bundle 同时导出浏览器端模块 `./client`（`dsh.client` 声明 `platform: "web"`），在 DSH Web 的 **Plugins → OpenGIS 技能包**详情页注册 `plugins.bundle.config` 槽位，提供一个聚焦本项目配置的五页签面板：技能目录（场景/分组/显式技能/排除）、发现策略与偏好（自动发现开关、额外搜索路径、探测超时、缓存 TTL、偏好库顺序、记住开关）、按库指定路径（root / binaries / env）、本机工具状态（已发现/缺失、来源、根目录、可执行文件版本、已检查位置）与已记住的偏好（查看/移除/清空）。Host 侧 `lib/panel.js` 通过 `webServer` 注册同源前缀路由 `/opengis-skill/*`（`auth: "required"`），保存配置走 DSH 的 `configEditor.edit()` 写回 profile 并沿用普通字段的重新加载生命周期；`opengis_decide`、守卫与面板共享同一运行时，面板里的“重新探测工具”立即反映到工具结果。无 `webServer` 的宿主（无头、旧版）不注册路由，行为不变；不依赖构建工具，React 取自宿主共享模块表。
 - **可同步上游**：`npm run sync` 从 opengis-skills 检出复制资产，记录上游 commit 与每个文件的 SHA-256 到 `upstream.json`，并重新生成本文下方技能清单。
 - **可启停**：单包同时是 bundle 与插件（`dsh.bundle.patch` 插入自身行），在 Plugins 里启用/停用即可。
 - **分层适配 DSH**：`assets/` 保持上游逐字节快照（SHA-256 清单可校验），DSH 专属建议单独放在 `adaptations/`：`common.md` 是通用执行约定（技能加载与索引型入口、引用分段读取、长任务与后台作业、Windows 改写、随包运行时没有 GIS 绑定、先探测再执行、多步编排、可选插件能力、GUI 验证边界、产物验证、`present` 交付、`ask_user_question` 确认、沙箱与审批、外部资料、失败定位）。命令执行分工与输出截断说明直接指向宿主工具描述，不在这里重述。`<skill>.md` 是该技能的执行建议（按需读哪个 reference、命令跑在哪、先探测什么版本、产物怎么验证、哪些操作要先确认）。加载技能时由 provider 把两段拼到正文之后，技能正文保持原样。
@@ -152,6 +153,7 @@ dsh plugin --profile <profile> remove @dsh-gis/dsh-opengis-skill
   - `opendronemap` — 无人机影像摄影测量（正射/DSM/点云/3D Tiles）；`stac-cog-titiler` — 影像云原生链路（STAC + COG + TiTiler）。
 - 加载结果会给出该技能的 **Base directory**；正文中的 `reference/*.md` 与 `../<其他技能>/SKILL.md` 相对链接都据此解析。因为全部技能资产随同一个包一起分发，跨技能链接不需要额外安装或配置。
 - **GIS 实操走 `opengis_decide`**（宿主提供 `tools` 时自动注册，无需额外安装）：模型先调用 `opengis_decide({ task: "把这个 Shapefile 转成 GeoPackage" })`，按返回的已确认方案（绝对路径、env、用法）执行；指定库与用法（如“用 `gdalwarp -t_srs EPSG:3857` 重投影”）时直通；只读查看本机工具用 `opengis_decide({ inspect: true })`；没有该工具的旧宿主退回按技能目录与 `adaptations/common.md` 的退回说明执行。
+- **在 DSH 界面里配置**（v0.8.0）：打开 **Plugins → 已安装 → OpenGIS 技能包 → 设置**，面板分五个页签——技能目录、发现策略与偏好、按库指定路径、本机工具状态、已记住的偏好。“保存配置”通过 `configEditor.edit()` 写回当前 profile 并触发插件重新加载；“重新探测工具”强制刷新发现缓存；偏好页可移除单个已记住的库或全部清空。宿主没有 `webServer`/`configEditor` 时页面只读展示状态并说明原因，仍可用下方 `cordis.patch.yml` 配置。
 
 ## 配置（裁剪目录与工具路径）
 
@@ -241,6 +243,24 @@ dsh plugin --profile <profile> remove @dsh-gis/dsh-opengis-skill
 
 偏好文件落点为 `$DSH_HOME/plugin-data/opengis-skill/preferences.json`（`DSH_HOME` 优先，缺省 `~/.dsh`），只有用户在确认卡片第二问明确选择“记住”时才原子写入；文件格式 `{ "schemaVersion": 1, "tools": { "<id>": { "root", "binaries", "env" } }, "updatedAt", "source": "confirmed" }`；损坏文件忽略并备份为 `.bak`；不可写时退化为仅内存；不存密码/token，不写 profile、不改 PATH 或系统环境。静态配置 > 确认偏好 > PATH > 常见目录 > Python/Node 绑定。
 
+### 原生设置面板与 HTTP 接口（v0.8.0）
+
+面板挂在 DSH Web 的 Plugins 详情页（`plugins.bundle.config`，key 为包名），由根目录 `client.js` 与 `lib/panel.js` 组成，Host 路由前缀 `/opengis-skill`：
+
+| 方法与路径 | 作用 |
+| --- | --- |
+| `GET /opengis-skill/state` | 只读快照：技能目录配置与可见数、归一化配置、发现结果与来源统计、已记住偏好（只读读取，不备份/不改写文件）、是否可编辑；偏好文件缺失/损坏会如实报告。 |
+| `POST /opengis-skill/refresh` | 清空发现缓存并重新探测（默认 3 秒超时/工具），返回更新后的状态。 |
+| `POST /opengis-skill/config` | 请求体 `{ "patch": { ... } }`；仅接受 `scenario/groups/skills/exclude/tools/discovery/prefer/remember`，先经 `normalizeConfig()` 校验并拒绝疑似凭据的环境变量，再调用 `configEditor.edit(entry, current => next)` 写回并等待宿主重载。`null` 表示删除该字段恢复默认。缺少 `configEditor` 或插件入口时返回 `CONFIG_UNAVAILABLE`。 |
+| `POST /opengis-skill/preferences` | 请求体 `{ "action": "remove", "library": "gdal" }` 或 `{ "action": "clear" }`，通过插件自有偏好存储移除/清空并失效发现缓存，返回 `persisted` 与最新状态。 |
+
+```bash
+# 只读查看面板数据（与界面同一接口）
+curl -s http://127.0.0.1:<port>/opengis-skill/state
+```
+
+面板只放本项目需要配置的内容，没有通用表单引擎、徽标或轮询；文案内置中/英双语（跟随 `ctx.locale` / 页面 `lang` / `navigator.language`），样式使用 DSH 主题变量。客户端文件是经典脚本（`window.__ModuleLoader__.load({ id: "@dsh-gis/dsh-opengis-skill", factory(require) { ... } })`），不需要打包步骤。`engines.dsh` 仍为 `>=0.2.0-rc.2 <0.5.0-0`：旧宿主忽略 `dsh.client` 与 `./client`，`webServer` 不存在时不注册路由，技能、工具与守卫不受影响。
+
 ## DeepSeek Harness 适配
 
 上游已把仓库与特定 Agent 解耦，技能正文保持通用写法。本包不去改上游快照，而是加一层只在 DSH 里生效的执行指南：
@@ -298,10 +318,12 @@ npm pack --dry-run  # 查看实际发布内容
 
 ```text
 dsh-opengis-skill/
-├── package.json                  # dsh.bundle.patch、engines、files、图标/本地化导出
+├── package.json                  # dsh.bundle.patch、dsh.client、engines、files、图标/本地化导出
 ├── cordis.patch.yml              # bundle 层：把 opengis-skill provider 行插入 Host
+├── client.js                     # 浏览器端设置面板：注册 plugins.bundle.config 槽位（零构建，手写 React.createElement）
 ├── lib/
 │   ├── index.js                  # provider 插件（注册 ctx.skills、list/get），可选装配 opengis_decide 与守卫，再导出 diagnose()
+│   ├── panel.js                  # 设置面板 Host 接口：GET /state、POST /refresh|/config|/preferences，webServer 前缀路由与 configEditor 保存
 │   ├── diagnose.js               # 同步、只读诊断；DSH 版本探测；v0.7.0 发现/配置/偏好摘要
 │   ├── adaptations.js            # DSH 适配层读取、拼接、降级记录与结构校验（插件/脚本/测试共用）
 │   ├── citations.js              # 适配层交叉引用判定（技能名与版本号），脚本与诊断共用
